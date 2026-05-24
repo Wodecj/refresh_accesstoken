@@ -12,6 +12,7 @@ import re
 import socket
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -46,6 +47,8 @@ TOKEN_SCOPES = (
     "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/POP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access",
     None,
 )
+TOKEN_CACHE: dict[str, dict[str, Any]] = {}
+TOKEN_CACHE_LOCK = threading.Lock()
 
 
 class ApiError(Exception):
@@ -248,6 +251,31 @@ def compact_preview(value: str, length: int = 180) -> str:
     return text[: length - 1].rstrip() + "…"
 
 
+def extract_verification_code(message: dict[str, Any]) -> str:
+    text = "\n".join(
+        [
+            str(message.get("subject", "")),
+            str(message.get("preview", "")),
+            str(message.get("body", "")),
+        ]
+    )
+    compact = re.sub(r"\s+", " ", text)
+    patterns = [
+        re.compile(r"(?:验证码|验证代码|登录代码|临时验证码|校验码|安全代码|code|verification code|login code|security code|passcode)[^\d]{0,80}(\d[\d\s-]{2,12}\d)", re.I),
+        re.compile(r"\b(\d{6})\b"),
+        re.compile(r"\b(\d{4,8})\b"),
+    ]
+
+    for pattern in patterns:
+        match = pattern.search(compact)
+        if not match:
+            continue
+        digits = re.sub(r"\D", "", match.group(1))
+        if 4 <= len(digits) <= 8:
+            return digits
+    return ""
+
+
 def parse_email_message(raw: bytes, uid: str, flags: bytes | str | None = None, detail: bool = False) -> dict[str, Any]:
     msg = BytesParser(policy=default).parsebytes(raw)
     body = extract_message_body(msg)
@@ -272,11 +300,51 @@ def parse_email_message(raw: bytes, uid: str, flags: bytes | str | None = None, 
     return message
 
 
+def parse_email_headers(raw: bytes, uid: str, flags: bytes | str | None = None) -> dict[str, Any]:
+    msg = BytesParser(policy=default).parsebytes(raw)
+    date = parse_message_date(msg.get("Date"))
+    return {
+        "uid": uid,
+        "subject": decode_mime(msg.get("Subject")) or "(无主题)",
+        "from": decode_addresses(msg.get("From")),
+        "to": decode_addresses(msg.get("To")),
+        "cc": decode_addresses(msg.get("Cc")),
+        "date": date["raw"],
+        "date_iso": date["iso"],
+        "message_id": msg.get("Message-ID", ""),
+        "preview": "",
+        "seen": "\\Seen" in (flags.decode("utf-8", errors="ignore") if isinstance(flags, bytes) else (flags or "")),
+        "body_source": "headers",
+        "attachments": [],
+    }
+
+
 def sanitize_mailbox(value: str | None) -> str:
     mailbox = (value or "INBOX").strip() or "INBOX"
     if not re.fullmatch(r"[A-Za-z0-9 _./-]{1,80}", mailbox):
         raise ApiError(400, "邮箱文件夹名称不合法")
     return mailbox
+
+
+def parse_uid_list(value: str | None, limit: int = 50) -> list[str]:
+    if not value:
+        raise ApiError(400, "uids 不能为空")
+
+    uids: list[str] = []
+    for part in value.split(","):
+        uid = part.strip()
+        if not uid:
+            continue
+        if not re.fullmatch(r"\d+", uid):
+            raise ApiError(400, "邮件 UID 不合法")
+        if uid not in uids:
+            uids.append(uid)
+
+    if not uids:
+        raise ApiError(400, "uids 不能为空")
+    if len(uids) > limit:
+        raise ApiError(400, f"一次最多识别 {limit} 封邮件")
+    return uids
 
 
 class AccountStore:
@@ -536,6 +604,50 @@ def redeem_refresh_token(account: dict[str, Any]) -> TokenResult:
     raise ApiError(401, "刷新 access_token 失败", " | ".join(errors[-3:]))
 
 
+def token_cache_key(account: dict[str, Any]) -> str:
+    return "|".join(
+        [
+            str(account.get("email", "")).strip().lower(),
+            str(account.get("client_id", "")).strip(),
+            str(account.get("refresh_token", "")).strip(),
+        ]
+    )
+
+
+def get_access_token(account: dict[str, Any], store: AccountStore) -> TokenResult:
+    key = token_cache_key(account)
+    current_time = time.time()
+
+    with TOKEN_CACHE_LOCK:
+        cached = TOKEN_CACHE.get(key)
+        if cached and cached.get("expires_at", 0) - current_time > 300:
+            return TokenResult(
+                access_token=str(cached["access_token"]),
+                expires_in=int(cached["expires_at"] - current_time),
+                refresh_token=None,
+                scope=cached.get("scope"),
+            )
+
+    token = redeem_refresh_token(account)
+    store.update_token(account["email"], token.refresh_token, token.scope, token.expires_in)
+
+    cached_account = dict(account)
+    if token.refresh_token:
+        cached_account["refresh_token"] = token.refresh_token
+    expires_in = token.expires_in or 3600
+    cache_value = {
+        "access_token": token.access_token,
+        "expires_at": current_time + max(60, expires_in),
+        "scope": token.scope,
+    }
+
+    with TOKEN_CACHE_LOCK:
+        TOKEN_CACHE[key] = cache_value
+        TOKEN_CACHE[token_cache_key(cached_account)] = cache_value
+
+    return token
+
+
 def connect_imap(email_address: str, access_token: str) -> imaplib.IMAP4_SSL:
     try:
         conn = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT, timeout=30)
@@ -551,8 +663,7 @@ def connect_imap(email_address: str, access_token: str) -> imaplib.IMAP4_SSL:
 
 
 def fetch_inbox_messages(account: dict[str, Any], store: AccountStore, mailbox: str, limit: int) -> dict[str, Any]:
-    token = redeem_refresh_token(account)
-    store.update_token(account["email"], token.refresh_token, token.scope, token.expires_in)
+    token = get_access_token(account, store)
 
     conn = connect_imap(account["email"], token.access_token)
     try:
@@ -566,41 +677,67 @@ def fetch_inbox_messages(account: dict[str, Any], store: AccountStore, mailbox: 
 
         all_uids = data[0].split()
         selected = list(reversed(all_uids[-limit:]))
-        messages: list[dict[str, Any]] = []
+        if not selected:
+            return {"messages": [], "total": 0, "mailbox": mailbox}
 
-        for uid_bytes in selected:
-            uid = uid_bytes.decode("ascii", errors="ignore")
-            status, fetched = conn.uid("fetch", uid_bytes, "(FLAGS BODY.PEEK[])")
-            if status != "OK":
+        uid_set = b",".join(selected).decode("ascii", errors="ignore")
+        fetch_query = "(FLAGS BODY.PEEK[HEADER.FIELDS (FROM TO CC SUBJECT DATE MESSAGE-ID)])"
+        status, fetched = conn.uid("fetch", uid_set, fetch_query)
+        if status != "OK":
+            raise ApiError(502, "读取邮件头失败", repr(fetched))
+
+        by_uid: dict[str, dict[str, Any]] = {}
+
+        def add_header_message(uid: str, meta: bytes, raw: bytes) -> None:
+            try:
+                by_uid[uid] = parse_email_headers(raw, uid, meta)
+            except Exception as exc:
+                by_uid[uid] = {
+                    "uid": uid,
+                    "subject": "(解析失败)",
+                    "from": "",
+                    "to": "",
+                    "cc": "",
+                    "date": "",
+                    "date_iso": None,
+                    "message_id": "",
+                    "preview": str(exc),
+                    "seen": False,
+                    "body_source": "error",
+                    "attachments": [],
+                }
+
+        pending_header: tuple[bytes, bytes] | None = None
+        for item in fetched:
+            if isinstance(item, tuple) and len(item) >= 2:
+                meta = item[0] if isinstance(item[0], bytes) else bytes(str(item[0]), "utf-8")
+                raw = item[1]
+                if not isinstance(raw, bytes):
+                    pending_header = None
+                    continue
+
+                uid_match = re.search(rb"\bUID\s+(\d+)\b", meta)
+                if uid_match:
+                    uid = uid_match.group(1).decode("ascii", errors="ignore")
+                    add_header_message(uid, meta, raw)
+                    pending_header = None
+                else:
+                    pending_header = (meta, raw)
                 continue
 
-            raw: bytes | None = None
-            flags: bytes | None = None
-            for item in fetched:
-                if isinstance(item, tuple) and len(item) >= 2:
-                    flags = item[0]
-                    raw = item[1]
-                    break
-            if raw:
-                try:
-                    messages.append(parse_email_message(raw, uid, flags, detail=False))
-                except Exception as exc:
-                    messages.append(
-                        {
-                            "uid": uid,
-                            "subject": "(解析失败)",
-                            "from": "",
-                            "to": "",
-                            "cc": "",
-                            "date": "",
-                            "date_iso": None,
-                            "message_id": "",
-                            "preview": str(exc),
-                            "seen": False,
-                            "body_source": "error",
-                            "attachments": [],
-                        }
-                    )
+            if isinstance(item, bytes) and pending_header:
+                uid_match = re.search(rb"\bUID\s+(\d+)\b", item)
+                if uid_match:
+                    uid = uid_match.group(1).decode("ascii", errors="ignore")
+                    meta, raw = pending_header
+                    add_header_message(uid, meta + b" " + item, raw)
+                pending_header = None
+
+        messages = [
+            by_uid[uid_bytes.decode("ascii", errors="ignore")]
+            for uid_bytes in selected
+            if uid_bytes.decode("ascii", errors="ignore") in by_uid
+        ]
 
         return {"messages": messages, "total": len(all_uids), "mailbox": mailbox}
     finally:
@@ -614,8 +751,7 @@ def fetch_message(account: dict[str, Any], store: AccountStore, mailbox: str, ui
     if not re.fullmatch(r"\d+", uid):
         raise ApiError(400, "邮件 UID 不合法")
 
-    token = redeem_refresh_token(account)
-    store.update_token(account["email"], token.refresh_token, token.scope, token.expires_in)
+    token = get_access_token(account, store)
 
     conn = connect_imap(account["email"], token.access_token)
     try:
@@ -638,6 +774,64 @@ def fetch_message(account: dict[str, Any], store: AccountStore, mailbox: str, ui
             raise ApiError(404, "邮件内容为空")
 
         return {"message": parse_email_message(raw, uid, flags, detail=True), "mailbox": mailbox}
+    finally:
+        try:
+            conn.logout()
+        except Exception:
+            pass
+
+
+def fetch_message_codes(account: dict[str, Any], store: AccountStore, mailbox: str, uids: list[str]) -> dict[str, Any]:
+    token = get_access_token(account, store)
+    conn = connect_imap(account["email"], token.access_token)
+    try:
+        status, data = conn.select(mailbox, readonly=True)
+        if status != "OK":
+            raise ApiError(404, "打开邮箱文件夹失败", repr(data))
+
+        uid_set = ",".join(uids)
+        status, fetched = conn.uid("fetch", uid_set, "(FLAGS BODY.PEEK[])")
+        if status != "OK" or not fetched:
+            raise ApiError(404, "读取邮件失败", repr(fetched))
+
+        codes: dict[str, str] = {uid: "" for uid in uids}
+
+        def add_code(uid: str, meta: bytes, raw: bytes) -> None:
+            try:
+                message = parse_email_message(raw, uid, meta, detail=True)
+                codes[uid] = extract_verification_code(message)
+            except Exception:
+                codes[uid] = ""
+
+        pending_message: tuple[bytes, bytes] | None = None
+        for item in fetched:
+            if isinstance(item, tuple) and len(item) >= 2:
+                meta = item[0] if isinstance(item[0], bytes) else bytes(str(item[0]), "utf-8")
+                raw = item[1]
+                if not isinstance(raw, bytes):
+                    pending_message = None
+                    continue
+
+                uid_match = re.search(rb"\bUID\s+(\d+)\b", meta)
+                if uid_match:
+                    uid = uid_match.group(1).decode("ascii", errors="ignore")
+                    if uid in codes:
+                        add_code(uid, meta, raw)
+                    pending_message = None
+                else:
+                    pending_message = (meta, raw)
+                continue
+
+            if isinstance(item, bytes) and pending_message:
+                uid_match = re.search(rb"\bUID\s+(\d+)\b", item)
+                if uid_match:
+                    uid = uid_match.group(1).decode("ascii", errors="ignore")
+                    if uid in codes:
+                        meta, raw = pending_message
+                        add_code(uid, meta + b" " + item, raw)
+                pending_message = None
+
+        return {"codes": codes, "mailbox": mailbox}
     finally:
         try:
             conn.logout()
@@ -771,6 +965,12 @@ class LocalMailHandler(BaseHTTPRequestHandler):
             mailbox = sanitize_mailbox(query.get("mailbox", ["INBOX"])[0])
             limit = self._parse_limit(query.get("limit", [str(DEFAULT_LIMIT)])[0])
             self._send_json(fetch_inbox_messages(account, self.store, mailbox, limit))
+            return
+
+        if method == "GET" and action == "codes":
+            mailbox = sanitize_mailbox(query.get("mailbox", ["INBOX"])[0])
+            uids = parse_uid_list(query.get("uids", [""])[0])
+            self._send_json(fetch_message_codes(account, self.store, mailbox, uids))
             return
 
         message_match = re.fullmatch(r"message/(\d+)", action)

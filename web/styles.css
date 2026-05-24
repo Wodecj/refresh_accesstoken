@@ -570,12 +570,12 @@ input[type="checkbox"] {
 
 .mail-table th:nth-child(1),
 .mail-table td:nth-child(1) {
-  width: 25%;
+  width: 24%;
 }
 
 .mail-table th:nth-child(2),
 .mail-table td:nth-child(2) {
-  width: 42%;
+  width: 37%;
 }
 
 .mail-table th:nth-child(3),
@@ -583,9 +583,18 @@ input[type="checkbox"] {
   width: 20%;
 }
 
+.mail-table th:nth-child(4),
+.mail-table td:nth-child(4) {
+  width: 11%;
+}
+
 .mail-action-col {
   width: 130px;
   text-align: left;
+}
+
+.mail-code-col {
+  width: 130px;
 }
 
 .mail-table td {
@@ -594,11 +603,39 @@ input[type="checkbox"] {
 
 .mail-table td:nth-child(1),
 .mail-table td:nth-child(2),
-.mail-table td:nth-child(3) {
+.mail-table td:nth-child(3),
+.mail-table td:nth-child(4) {
   max-width: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.code-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.code-pill {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #dbe2ff;
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--blue);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 16px;
+  font-weight: 800;
+  padding: 0 12px;
+}
+
+.code-empty {
+  color: #9aa3b2;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .modal {

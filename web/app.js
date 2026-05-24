@@ -12,6 +12,7 @@ const state = {
   messages: [],
   mailPage: 1,
   mailPageSize: 10,
+  codeGeneration: 0,
   activeCode: "",
 };
 
@@ -505,6 +506,7 @@ function closePasteModal() {
 function showAccountView() {
   els.mailView.classList.add("view-hidden");
   els.accountView.classList.remove("view-hidden");
+  state.codeGeneration += 1;
   state.selectedEmail = null;
   state.messages = [];
   state.mailPage = 1;
@@ -538,9 +540,10 @@ async function loadMailbox() {
   if (!state.selectedEmail) return;
   try {
     setBusy(true);
+    state.codeGeneration += 1;
     state.messages = [];
     state.mailPage = 1;
-    renderMailLoading("正在刷新 token 并读取邮件...");
+    renderMailLoading("正在读取邮件列表...");
 
     const payload = await api(
       `/api/accounts/${encodeURIComponent(state.selectedEmail)}/inbox?mailbox=${encodeURIComponent(state.mailbox)}&limit=100`,
@@ -561,7 +564,7 @@ function renderMailLoading(text) {
   const tr = document.createElement("tr");
   tr.className = "empty-row";
   const td = document.createElement("td");
-  td.colSpan = 4;
+  td.colSpan = 5;
   td.textContent = text;
   tr.append(td);
   els.mailRows.append(tr);
@@ -576,7 +579,7 @@ function renderMailRows() {
     const tr = document.createElement("tr");
     tr.className = "empty-row";
     const td = document.createElement("td");
-    td.colSpan = 4;
+    td.colSpan = 5;
     td.textContent = state.selectedEmail ? "没有加载到邮件。" : "请选择邮箱账号。";
     tr.append(td);
     els.mailRows.append(tr);
@@ -593,16 +596,100 @@ function renderMailRows() {
       const dateTd = document.createElement("td");
       dateTd.textContent = formatIsoDate(message.date_iso || message.date);
 
+      const codeTd = document.createElement("td");
+      codeTd.className = "mail-code-col";
+      codeTd.id = `mail-code-${message.uid}`;
+      renderCodeCell(codeTd, message);
+
       const actionTd = document.createElement("td");
       actionTd.className = "mail-action-col";
       actionTd.append(actionButton("查看", "btn primary", () => viewMessage(message.uid)));
 
-      tr.append(fromTd, subjectTd, dateTd, actionTd);
+      tr.append(fromTd, subjectTd, dateTd, codeTd, actionTd);
       els.mailRows.append(tr);
     }
   }
 
   renderMailPager();
+  hydrateVisibleVerificationCodes(visible);
+}
+
+function renderCodeCell(cell, message) {
+  cell.replaceChildren();
+
+  if (message.verification_code) {
+    const wrap = document.createElement("span");
+    wrap.className = "code-wrap";
+
+    const pill = document.createElement("span");
+    pill.className = "code-pill";
+    pill.textContent = message.verification_code;
+
+    wrap.append(pill, copyButton(message.verification_code, "验证码"));
+    cell.append(wrap);
+    return;
+  }
+
+  const span = document.createElement("span");
+  span.className = "code-empty";
+  if (message.verification_status === "loading" || message.verification_status === "queued") {
+    span.textContent = "识别中";
+  } else if (message.verification_status === "error") {
+    span.textContent = "失败";
+  } else if (message.verification_status === "done") {
+    span.textContent = "-";
+  } else {
+    span.textContent = "识别中";
+  }
+  cell.append(span);
+}
+
+function updateCodeCell(message) {
+  const cell = document.querySelector(`#mail-code-${message.uid}`);
+  if (cell) renderCodeCell(cell, message);
+}
+
+function hydrateVisibleVerificationCodes(messages) {
+  const targets = messages.filter((message) => {
+    if (message.verification_status) return false;
+    message.verification_status = "queued";
+    updateCodeCell(message);
+    return true;
+  });
+  if (!targets.length || !state.selectedEmail) return;
+
+  const generation = state.codeGeneration;
+  window.setTimeout(() => loadVerificationCodes(targets, generation), 0);
+}
+
+async function loadVerificationCodes(messages, generation) {
+  const targets = messages.filter((message) => message.verification_status === "queued");
+  if (!targets.length || !state.selectedEmail) return;
+
+  for (const message of targets) {
+    message.verification_status = "loading";
+    updateCodeCell(message);
+  }
+
+  try {
+    const uids = targets.map((message) => message.uid).join(",");
+    const payload = await api(
+      `/api/accounts/${encodeURIComponent(state.selectedEmail)}/codes?mailbox=${encodeURIComponent(state.mailbox)}&uids=${encodeURIComponent(uids)}`,
+    );
+    if (generation !== state.codeGeneration) return;
+
+    for (const message of targets) {
+      message.verification_code = payload.codes?.[message.uid] || "";
+      message.verification_status = "done";
+      updateCodeCell(message);
+    }
+  } catch {
+    if (generation !== state.codeGeneration) return;
+    for (const message of targets) {
+      message.verification_status = "error";
+      updateCodeCell(message);
+    }
+  }
 }
 
 function renderMailPager() {
@@ -633,15 +720,26 @@ async function viewMessage(uid) {
   if (!state.selectedEmail || !uid) return;
   try {
     setBusy(true);
-    const payload = await api(
-      `/api/accounts/${encodeURIComponent(state.selectedEmail)}/message/${encodeURIComponent(uid)}?mailbox=${encodeURIComponent(state.mailbox)}`,
-    );
-    renderMessageModal(payload.message);
+    const message = await fetchMessageDetail(uid);
+    const cached = state.messages.find((item) => item.uid === uid);
+    if (cached && !cached.verification_code) {
+      cached.verification_code = extractVerificationCode(message) || "";
+      cached.verification_status = "done";
+      updateCodeCell(cached);
+    }
+    renderMessageModal(message);
   } catch (error) {
     showToast(error.message, "error");
   } finally {
     setBusy(false);
   }
+}
+
+async function fetchMessageDetail(uid) {
+  const payload = await api(
+    `/api/accounts/${encodeURIComponent(state.selectedEmail)}/message/${encodeURIComponent(uid)}?mailbox=${encodeURIComponent(state.mailbox)}`,
+  );
+  return payload.message;
 }
 
 function renderMessageModal(message) {
