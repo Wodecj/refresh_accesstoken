@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>邮箱管理</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="accountView" class="page-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-icon">M</div>
+          <div>
+            <h1>邮箱管理</h1>
+            <p>导入、管理和查看您的邮箱账号</p>
+          </div>
+        </div>
+        <a
+          class="doc-link"
+          href="https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth"
+          target="_blank"
+          rel="noreferrer"
+        >
+          <span>&lt;/&gt;</span>
+          API 文档
+        </a>
+      </header>
+
+      <section class="card import-card">
+        <div class="section-title">
+          <span class="title-icon">▤</span>
+          <h2>邮箱导入/导出管理</h2>
+        </div>
+
+        <div class="import-controls">
+          <label class="field">
+            <span>分隔符</span>
+            <input id="delimiterInput" type="text" value="----" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>搜索邮箱</span>
+            <input id="accountSearch" type="search" placeholder="输入邮箱地址搜索" autocomplete="off" />
+          </label>
+          <div class="action-bar">
+            <button id="chooseFileBtn" class="btn" type="button"><span>▰</span>选择文件</button>
+            <button id="importBtn" class="btn primary" type="button"><span>↑</span>导入邮箱</button>
+            <button id="exportBtn" class="btn success" type="button"><span>↓</span>导出邮箱</button>
+            <button id="bulkDeleteBtn" class="btn warning" type="button"><span>▥</span>批量删除</button>
+            <button id="deleteAllBtn" class="btn danger" type="button"><span>■</span>删除全部</button>
+            <button id="pasteImportBtn" class="btn violet" type="button"><span>▣</span>粘贴导入</button>
+          </div>
+        </div>
+
+        <input id="fileInput" type="file" accept=".txt,.csv,text/plain" hidden />
+        <div id="dropZone" class="drop-zone">
+          <span>↑</span>
+          或者将令牌号 txt 文本拖拽到此处上传（格式：邮箱----密码----client_id----refresh_token）
+        </div>
+      </section>
+
+      <section class="card table-card">
+        <div class="section-title table-title">
+          <span class="title-icon">◇</span>
+          <h2>邮箱账号列表</h2>
+          <button id="reloadAccountsBtn" class="icon-button" type="button" title="刷新列表">↻</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="check-col"><input id="selectAll" type="checkbox" /></th>
+                <th class="num-col">#</th>
+                <th>邮箱</th>
+                <th>密码</th>
+                <th>客户 ID</th>
+                <th>令牌</th>
+                <th>有效期</th>
+                <th class="actions-col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="accountRows"></tbody>
+          </table>
+        </div>
+
+        <footer class="pager">
+          <span id="totalInfo">共 0 条</span>
+          <span class="divider"></span>
+          <span id="pageInfo">1/1 页</span>
+          <select id="pageSizeSelect">
+            <option value="10" selected>10 条/页</option>
+            <option value="20">20 条/页</option>
+            <option value="50">50 条/页</option>
+            <option value="100">100 条/页</option>
+          </select>
+          <div class="pager-buttons">
+            <button id="firstPageBtn" class="icon-button" type="button">≪</button>
+            <button id="prevPageBtn" class="icon-button" type="button">‹</button>
+            <button id="currentPageBtn" class="page-current" type="button">1</button>
+            <button id="nextPageBtn" class="icon-button" type="button">›</button>
+            <button id="lastPageBtn" class="icon-button" type="button">≫</button>
+          </div>
+          <label class="jump-field">
+            前往
+            <input id="jumpPageInput" type="number" min="1" value="1" />
+            页
+          </label>
+        </footer>
+      </section>
+    </div>
+
+    <div id="mailView" class="page-shell view-hidden">
+      <header class="mail-page-head">
+        <div class="brand compact-brand">
+          <div>
+            <h1>邮件列表</h1>
+            <p>查看收到的邮件内容</p>
+          </div>
+        </div>
+        <div class="mail-page-actions">
+          <button id="backToAccountsBtn" class="btn primary" type="button"><span>←</span>返回邮箱管理</button>
+          <button id="refreshMailBtn" class="btn primary" type="button"><span>↻</span>刷新邮件</button>
+        </div>
+      </header>
+
+      <section class="current-card">
+        <div class="current-icon">✉</div>
+        <div>
+          <p>当前查看</p>
+          <strong id="currentMailboxText">-</strong>
+        </div>
+      </section>
+
+      <section class="card table-card mail-table-card">
+        <div class="section-title table-title">
+          <span class="title-icon">◇</span>
+          <h2>邮件列表</h2>
+        </div>
+
+        <div class="table-wrap">
+          <table class="mail-table">
+            <thead>
+              <tr>
+                <th>发件人</th>
+                <th>主题</th>
+                <th>日期</th>
+                <th class="mail-action-col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="mailRows"></tbody>
+          </table>
+        </div>
+
+        <footer class="pager">
+          <span id="mailTotalInfo">共 0 条</span>
+          <span class="divider"></span>
+          <span id="mailPageInfo">1/1 页</span>
+          <select id="mailPageSizeSelect">
+            <option value="10" selected>10 条/页</option>
+            <option value="20">20 条/页</option>
+            <option value="50">50 条/页</option>
+            <option value="100">100 条/页</option>
+          </select>
+          <div class="pager-buttons">
+            <button id="mailFirstPageBtn" class="icon-button" type="button">≪</button>
+            <button id="mailPrevPageBtn" class="icon-button" type="button">‹</button>
+            <button id="mailCurrentPageBtn" class="page-current" type="button">1</button>
+            <button id="mailNextPageBtn" class="icon-button" type="button">›</button>
+            <button id="mailLastPageBtn" class="icon-button" type="button">≫</button>
+          </div>
+          <label class="jump-field">
+            前往
+            <input id="mailJumpPageInput" type="number" min="1" value="1" />
+            页
+          </label>
+        </footer>
+      </section>
+    </div>
+
+    <div id="pasteModal" class="modal" hidden>
+      <div class="modal-panel paste-panel">
+        <div class="modal-head">
+          <div>
+            <h2>粘贴导入</h2>
+            <p>每行一条：邮箱----密码----client_id----refresh_token</p>
+          </div>
+          <button id="closePasteBtn" class="icon-button" type="button">×</button>
+        </div>
+        <textarea id="pasteText" spellcheck="false" placeholder="邮箱----密码----client_id----refresh_token"></textarea>
+        <div class="modal-actions">
+          <button id="confirmPasteBtn" class="btn primary" type="button">导入</button>
+          <button id="cancelPasteBtn" class="btn" type="button">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="messageModal" class="modal" hidden>
+      <div class="modal-panel message-panel">
+        <button id="closeMessageBtn" class="floating-close" type="button">×</button>
+        <h2 id="messageModalTitle">邮件详情</h2>
+        <div class="message-meta-panel">
+          <p><strong>发件人:</strong> <span id="messageFrom">-</span></p>
+          <p><strong>主题:</strong> <span id="messageSubject">-</span></p>
+          <p><strong>日期:</strong> <span id="messageDate">-</span></p>
+        </div>
+
+        <div id="verificationBox" class="verification-box" hidden>
+          <span class="shield">◆</span>
+          <strong>识别到验证码:</strong>
+          <code id="verificationCode">000000</code>
+          <button id="copyVerificationBtn" class="btn primary" type="button"><span>⧉</span>复制</button>
+        </div>
+
+        <h3 class="content-label">内容:</h3>
+        <div id="messageBodyContainer" class="message-body-container"></div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

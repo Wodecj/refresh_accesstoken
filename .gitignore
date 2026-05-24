@@ -1,0 +1,7 @@
+data/accounts.json
+data/*.tmp
+*.log
+__pycache__/
+*.pyc
+.venv/
+venv/

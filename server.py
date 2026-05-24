@@ -1,0 +1,867 @@
+from __future__ import annotations
+
+import argparse
+import base64
+import email
+import html
+import imaplib
+import json
+import mimetypes
+import os
+import re
+import socket
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.header import decode_header
+from email.message import Message
+from email.parser import BytesParser
+from email.policy import default
+from email.utils import getaddresses, parsedate_to_datetime
+from html.parser import HTMLParser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+
+BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "web"
+DATA_DIR = BASE_DIR / "data"
+ACCOUNTS_FILE = DATA_DIR / "accounts.json"
+
+TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+IMAP_HOST = "outlook.office365.com"
+IMAP_PORT = 993
+DEFAULT_LIMIT = 30
+MAX_LIMIT = 100
+
+TOKEN_SCOPES = (
+    "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
+    "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/POP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access",
+    None,
+)
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.detail = detail
+
+
+class HTMLTextExtractor(HTMLParser):
+    block_tags = {
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "br",
+        "div",
+        "footer",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "li",
+        "main",
+        "p",
+        "pre",
+        "section",
+        "table",
+        "tr",
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() in self.block_tags:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in self.block_tags:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if data:
+            self.parts.append(data)
+
+    def text(self) -> str:
+        value = html.unescape("".join(self.parts))
+        value = re.sub(r"[ \t\r\f\v]+", " ", value)
+        value = re.sub(r"\n\s*\n\s*\n+", "\n\n", value)
+        return value.strip()
+
+
+@dataclass
+class TokenResult:
+    access_token: str
+    expires_in: int | None
+    refresh_token: str | None
+    scope: str | None
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def mask_secret(value: str | None, keep: int = 4) -> str:
+    if not value:
+        return ""
+    if len(value) <= keep * 2:
+        return "*" * len(value)
+    return f"{value[:keep]}...{value[-keep:]}"
+
+
+def decode_mime(value: str | None) -> str:
+    if not value:
+        return ""
+
+    decoded: list[str] = []
+    for chunk, charset in decode_header(value):
+        if isinstance(chunk, bytes):
+            enc = charset or "utf-8"
+            try:
+                decoded.append(chunk.decode(enc, errors="replace"))
+            except LookupError:
+                decoded.append(chunk.decode("utf-8", errors="replace"))
+        else:
+            decoded.append(chunk)
+    return "".join(decoded).strip()
+
+
+def decode_addresses(value: str | None) -> str:
+    if not value:
+        return ""
+
+    rendered: list[str] = []
+    for name, address in getaddresses([value]):
+        name = decode_mime(name)
+        if name and address:
+            rendered.append(f"{name} <{address}>")
+        elif address:
+            rendered.append(address)
+        elif name:
+            rendered.append(name)
+    return ", ".join(rendered)
+
+
+def parse_message_date(value: str | None) -> dict[str, str | None]:
+    if not value:
+        return {"raw": "", "iso": None}
+    try:
+        parsed = parsedate_to_datetime(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return {"raw": value, "iso": parsed.astimezone(timezone.utc).isoformat(timespec="seconds")}
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return {"raw": value, "iso": None}
+
+
+def decode_part_payload(part: Message) -> str:
+    payload = part.get_payload(decode=True)
+    if payload is None:
+        raw = part.get_payload()
+        return raw if isinstance(raw, str) else ""
+
+    charset = part.get_content_charset() or "utf-8"
+    try:
+        return payload.decode(charset, errors="replace")
+    except LookupError:
+        return payload.decode("utf-8", errors="replace")
+
+
+def strip_html(value: str) -> str:
+    parser = HTMLTextExtractor()
+    try:
+        parser.feed(value)
+        parser.close()
+        return parser.text()
+    except Exception:
+        return re.sub(r"<[^>]+>", " ", value)
+
+
+def extract_message_body(msg: Message) -> dict[str, Any]:
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+    attachments: list[dict[str, Any]] = []
+
+    candidates = msg.walk() if msg.is_multipart() else [msg]
+    for part in candidates:
+        if part.is_multipart():
+            continue
+
+        content_type = part.get_content_type().lower()
+        disposition = (part.get_content_disposition() or "").lower()
+        filename = decode_mime(part.get_filename())
+
+        if disposition == "attachment" or filename:
+            payload = part.get_payload(decode=True)
+            attachments.append(
+                {
+                    "filename": filename or "attachment",
+                    "content_type": content_type,
+                    "size": len(payload) if payload else 0,
+                }
+            )
+            continue
+
+        if content_type == "text/plain":
+            text = decode_part_payload(part).strip()
+            if text:
+                plain_parts.append(text)
+        elif content_type == "text/html":
+            text = decode_part_payload(part).strip()
+            if text:
+                html_parts.append(text)
+
+    html_body = "\n".join(html_parts).strip()
+
+    if plain_parts:
+        body = "\n\n".join(plain_parts).strip()
+        source = "text/plain"
+    elif html_body:
+        body = strip_html(html_body).strip()
+        source = "text/html"
+    else:
+        body = ""
+        source = "empty"
+
+    return {"text": body, "html": html_body, "source": source, "attachments": attachments}
+
+
+def compact_preview(value: str, length: int = 180) -> str:
+    text = re.sub(r"\s+", " ", value).strip()
+    if len(text) <= length:
+        return text
+    return text[: length - 1].rstrip() + "…"
+
+
+def parse_email_message(raw: bytes, uid: str, flags: bytes | str | None = None, detail: bool = False) -> dict[str, Any]:
+    msg = BytesParser(policy=default).parsebytes(raw)
+    body = extract_message_body(msg)
+    date = parse_message_date(msg.get("Date"))
+    message = {
+        "uid": uid,
+        "subject": decode_mime(msg.get("Subject")) or "(无主题)",
+        "from": decode_addresses(msg.get("From")),
+        "to": decode_addresses(msg.get("To")),
+        "cc": decode_addresses(msg.get("Cc")),
+        "date": date["raw"],
+        "date_iso": date["iso"],
+        "message_id": msg.get("Message-ID", ""),
+        "preview": compact_preview(body["text"]),
+        "seen": "\\Seen" in (flags.decode("utf-8", errors="ignore") if isinstance(flags, bytes) else (flags or "")),
+        "body_source": body["source"],
+        "attachments": body["attachments"],
+    }
+    if detail:
+        message["body"] = body["text"]
+        message["body_html"] = body["html"]
+    return message
+
+
+def sanitize_mailbox(value: str | None) -> str:
+    mailbox = (value or "INBOX").strip() or "INBOX"
+    if not re.fullmatch(r"[A-Za-z0-9 _./-]{1,80}", mailbox):
+        raise ApiError(400, "邮箱文件夹名称不合法")
+    return mailbox
+
+
+class AccountStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            self._write({"accounts": []})
+
+    def _read(self) -> dict[str, Any]:
+        try:
+            with self.path.open("r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except FileNotFoundError:
+            data = {"accounts": []}
+        except json.JSONDecodeError as exc:
+            raise ApiError(500, "账号数据文件不是有效 JSON", str(exc)) from exc
+        if not isinstance(data, dict) or not isinstance(data.get("accounts"), list):
+            raise ApiError(500, "账号数据文件结构不正确")
+        return data
+
+    def _write(self, data: dict[str, Any]) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp, self.path)
+
+    def list_public(self) -> list[dict[str, Any]]:
+        data = self._read()
+        accounts = sorted(data["accounts"], key=lambda item: item.get("email", "").lower())
+        return [self._public(item) for item in accounts]
+
+    def export_text(self, delimiter: str) -> str:
+        data = self._read()
+        accounts = sorted(data["accounts"], key=lambda item: item.get("email", "").lower())
+        lines = []
+        for account in accounts:
+            lines.append(
+                delimiter.join(
+                    [
+                        str(account.get("email", "")),
+                        str(account.get("password", "")),
+                        str(account.get("client_id", "")),
+                        str(account.get("refresh_token", "")),
+                    ]
+                )
+            )
+        return "\n".join(lines)
+
+    def get(self, email_address: str) -> dict[str, Any]:
+        normalized = email_address.strip().lower()
+        for account in self._read()["accounts"]:
+            if account.get("email", "").lower() == normalized:
+                return account
+        raise ApiError(404, "账号不存在")
+
+    def upsert_many(self, rows: list[dict[str, str]]) -> dict[str, Any]:
+        data = self._read()
+        accounts = data["accounts"]
+        created = 0
+        updated = 0
+        skipped: list[dict[str, Any]] = []
+
+        by_email = {item.get("email", "").lower(): item for item in accounts}
+        for row in rows:
+            try:
+                account = self._normalize_account(row)
+            except ApiError as exc:
+                skipped.append({"email": row.get("email", ""), "reason": exc.message})
+                continue
+
+            key = account["email"].lower()
+            existing = by_email.get(key)
+            stamp = now_iso()
+            if existing:
+                existing.update(account)
+                existing["updated_at"] = stamp
+                updated += 1
+            else:
+                account["created_at"] = stamp
+                account["updated_at"] = stamp
+                accounts.append(account)
+                by_email[key] = account
+                created += 1
+
+        self._write(data)
+        return {"created": created, "updated": updated, "skipped": skipped}
+
+    def delete(self, email_address: str) -> None:
+        normalized = email_address.strip().lower()
+        data = self._read()
+        before = len(data["accounts"])
+        data["accounts"] = [item for item in data["accounts"] if item.get("email", "").lower() != normalized]
+        if len(data["accounts"]) == before:
+            raise ApiError(404, "账号不存在")
+        self._write(data)
+
+    def delete_many(self, email_addresses: list[str]) -> int:
+        normalized = {item.strip().lower() for item in email_addresses if item.strip()}
+        if not normalized:
+            return 0
+
+        data = self._read()
+        before = len(data["accounts"])
+        data["accounts"] = [item for item in data["accounts"] if item.get("email", "").lower() not in normalized]
+        removed = before - len(data["accounts"])
+        if removed:
+            self._write(data)
+        return removed
+
+    def clear(self) -> int:
+        data = self._read()
+        count = len(data["accounts"])
+        if count:
+            data["accounts"] = []
+            self._write(data)
+        return count
+
+    def update_token(self, email_address: str, refresh_token: str | None, token_scope: str | None, expires_in: int | None) -> None:
+        if not refresh_token and not token_scope and expires_in is None:
+            return
+
+        data = self._read()
+        normalized = email_address.strip().lower()
+        for account in data["accounts"]:
+            if account.get("email", "").lower() == normalized:
+                if refresh_token:
+                    account["refresh_token"] = refresh_token
+                account["last_token_scope"] = token_scope
+                account["last_token_expires_in"] = expires_in
+                account["last_token_at"] = now_iso()
+                account["updated_at"] = now_iso()
+                self._write(data)
+                return
+        raise ApiError(404, "账号不存在")
+
+    def _normalize_account(self, row: dict[str, str]) -> dict[str, str]:
+        email_address = (row.get("email") or "").strip()
+        password = row.get("password") or ""
+        client_id = (row.get("client_id") or "").strip()
+        refresh_token = (row.get("refresh_token") or "").strip()
+
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email_address):
+            raise ApiError(400, "邮箱格式不正确")
+        if not client_id:
+            raise ApiError(400, "client_id 不能为空")
+        if not refresh_token:
+            raise ApiError(400, "refresh_token 不能为空")
+
+        return {
+            "email": email_address,
+            "password": password,
+            "client_id": client_id,
+            "refresh_token": refresh_token,
+        }
+
+    def _public(self, account: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "email": account.get("email", ""),
+            "password": account.get("password", ""),
+            "password_masked": mask_secret(account.get("password"), 2),
+            "client_id": account.get("client_id", ""),
+            "client_id_masked": mask_secret(account.get("client_id")),
+            "has_password": bool(account.get("password")),
+            "refresh_token": account.get("refresh_token", ""),
+            "refresh_token_masked": mask_secret(account.get("refresh_token")),
+            "created_at": account.get("created_at"),
+            "updated_at": account.get("updated_at"),
+            "last_token_at": account.get("last_token_at"),
+            "last_token_scope": account.get("last_token_scope"),
+            "last_token_expires_in": account.get("last_token_expires_in"),
+        }
+
+
+def normalize_delimiter(value: Any) -> str:
+    delimiter = str(value if value is not None else "----")
+    if delimiter == "":
+        raise ApiError(400, "分隔符不能为空")
+    if "\n" in delimiter or "\r" in delimiter:
+        raise ApiError(400, "分隔符不能包含换行")
+    if len(delimiter) > 20:
+        raise ApiError(400, "分隔符太长")
+    return delimiter
+
+
+def parse_import_text(text: str, delimiter: str = "----") -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split(delimiter, 3)
+        if len(parts) != 4:
+            rows.append({"email": "", "password": "", "client_id": "", "refresh_token": ""})
+            continue
+        rows.append(
+            {
+                "email": parts[0].strip(),
+                "password": parts[1],
+                "client_id": parts[2].strip(),
+                "refresh_token": parts[3].strip(),
+            }
+        )
+    return rows
+
+
+def redeem_refresh_token(account: dict[str, Any]) -> TokenResult:
+    errors: list[str] = []
+    for scope in TOKEN_SCOPES:
+        payload = {
+            "client_id": account["client_id"],
+            "grant_type": "refresh_token",
+            "refresh_token": account["refresh_token"],
+        }
+        if scope:
+            payload["scope"] = scope
+
+        body = urllib.parse.urlencode(payload).encode("utf-8")
+        request = urllib.request.Request(
+            TOKEN_URL,
+            data=body,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "application/json",
+                "User-Agent": "local-mail-manager/1.0",
+            },
+            method="POST",
+        )
+
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                data = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(detail)
+                error_text = parsed.get("error_description") or parsed.get("error") or detail
+            except json.JSONDecodeError:
+                error_text = detail
+            errors.append(f"{scope or '原 scope'}: {error_text}")
+            continue
+        except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+            raise ApiError(502, "连接 Microsoft token 接口失败", str(exc)) from exc
+
+        access_token = data.get("access_token")
+        if not access_token:
+            errors.append(f"{scope or '原 scope'}: token 响应缺少 access_token")
+            continue
+        return TokenResult(
+            access_token=access_token,
+            expires_in=data.get("expires_in"),
+            refresh_token=data.get("refresh_token"),
+            scope=data.get("scope") or scope,
+        )
+
+    raise ApiError(401, "刷新 access_token 失败", " | ".join(errors[-3:]))
+
+
+def connect_imap(email_address: str, access_token: str) -> imaplib.IMAP4_SSL:
+    try:
+        conn = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT, timeout=30)
+        auth_string = f"user={email_address}\x01auth=Bearer {access_token}\x01\x01"
+        status, data = conn.authenticate("XOAUTH2", lambda _: auth_string)
+        if status != "OK":
+            raise ApiError(401, "IMAP OAuth 认证失败", repr(data))
+        return conn
+    except imaplib.IMAP4.error as exc:
+        raise ApiError(401, "IMAP OAuth 认证失败", str(exc)) from exc
+    except (ssl.SSLError, OSError, TimeoutError, socket.timeout) as exc:
+        raise ApiError(502, "连接 IMAP 服务器失败", str(exc)) from exc
+
+
+def fetch_inbox_messages(account: dict[str, Any], store: AccountStore, mailbox: str, limit: int) -> dict[str, Any]:
+    token = redeem_refresh_token(account)
+    store.update_token(account["email"], token.refresh_token, token.scope, token.expires_in)
+
+    conn = connect_imap(account["email"], token.access_token)
+    try:
+        status, data = conn.select(mailbox, readonly=True)
+        if status != "OK":
+            raise ApiError(404, "打开邮箱文件夹失败", repr(data))
+
+        status, data = conn.uid("search", None, "ALL")
+        if status != "OK" or not data:
+            raise ApiError(502, "读取邮件列表失败", repr(data))
+
+        all_uids = data[0].split()
+        selected = list(reversed(all_uids[-limit:]))
+        messages: list[dict[str, Any]] = []
+
+        for uid_bytes in selected:
+            uid = uid_bytes.decode("ascii", errors="ignore")
+            status, fetched = conn.uid("fetch", uid_bytes, "(FLAGS BODY.PEEK[])")
+            if status != "OK":
+                continue
+
+            raw: bytes | None = None
+            flags: bytes | None = None
+            for item in fetched:
+                if isinstance(item, tuple) and len(item) >= 2:
+                    flags = item[0]
+                    raw = item[1]
+                    break
+            if raw:
+                try:
+                    messages.append(parse_email_message(raw, uid, flags, detail=False))
+                except Exception as exc:
+                    messages.append(
+                        {
+                            "uid": uid,
+                            "subject": "(解析失败)",
+                            "from": "",
+                            "to": "",
+                            "cc": "",
+                            "date": "",
+                            "date_iso": None,
+                            "message_id": "",
+                            "preview": str(exc),
+                            "seen": False,
+                            "body_source": "error",
+                            "attachments": [],
+                        }
+                    )
+
+        return {"messages": messages, "total": len(all_uids), "mailbox": mailbox}
+    finally:
+        try:
+            conn.logout()
+        except Exception:
+            pass
+
+
+def fetch_message(account: dict[str, Any], store: AccountStore, mailbox: str, uid: str) -> dict[str, Any]:
+    if not re.fullmatch(r"\d+", uid):
+        raise ApiError(400, "邮件 UID 不合法")
+
+    token = redeem_refresh_token(account)
+    store.update_token(account["email"], token.refresh_token, token.scope, token.expires_in)
+
+    conn = connect_imap(account["email"], token.access_token)
+    try:
+        status, data = conn.select(mailbox, readonly=True)
+        if status != "OK":
+            raise ApiError(404, "打开邮箱文件夹失败", repr(data))
+
+        status, fetched = conn.uid("fetch", uid, "(FLAGS BODY.PEEK[])")
+        if status != "OK" or not fetched:
+            raise ApiError(404, "读取邮件失败", repr(fetched))
+
+        raw: bytes | None = None
+        flags: bytes | None = None
+        for item in fetched:
+            if isinstance(item, tuple) and len(item) >= 2:
+                flags = item[0]
+                raw = item[1]
+                break
+        if not raw:
+            raise ApiError(404, "邮件内容为空")
+
+        return {"message": parse_email_message(raw, uid, flags, detail=True), "mailbox": mailbox}
+    finally:
+        try:
+            conn.logout()
+        except Exception:
+            pass
+
+
+class LocalMailHandler(BaseHTTPRequestHandler):
+    server_version = "LocalMailManager/1.0"
+
+    @property
+    def store(self) -> AccountStore:
+        return self.server.store  # type: ignore[attr-defined]
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def do_GET(self) -> None:
+        self._handle_request("GET")
+
+    def do_POST(self) -> None:
+        self._handle_request("POST")
+
+    def do_DELETE(self) -> None:
+        self._handle_request("DELETE")
+
+    def _handle_request(self, method: str) -> None:
+        try:
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path.startswith("/api/"):
+                self._handle_api(method, parsed)
+            elif method == "GET":
+                self._serve_static(parsed.path)
+            else:
+                raise ApiError(405, "Method Not Allowed")
+        except ApiError as exc:
+            self._send_json({"error": exc.message, "detail": exc.detail}, status=exc.status)
+        except Exception as exc:
+            self._send_json({"error": "服务器内部错误", "detail": str(exc)}, status=500)
+
+    def _handle_api(self, method: str, parsed: urllib.parse.ParseResult) -> None:
+        path = parsed.path.rstrip("/")
+        query = urllib.parse.parse_qs(parsed.query)
+
+        if method == "GET" and path == "/api/health":
+            self._send_json({"ok": True, "time": now_iso()})
+            return
+
+        if method == "GET" and path == "/api/accounts":
+            self._send_json({"accounts": self.store.list_public()})
+            return
+
+        if method == "GET" and path == "/api/accounts/export":
+            delimiter = normalize_delimiter(query.get("delimiter", ["----"])[0])
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            self._send_json(
+                {
+                    "filename": f"accounts_{timestamp}.txt",
+                    "text": self.store.export_text(delimiter),
+                }
+            )
+            return
+
+        if method == "POST" and path == "/api/accounts/import":
+            payload = self._read_json()
+            delimiter = normalize_delimiter(payload.get("delimiter", "----"))
+            rows = parse_import_text(str(payload.get("text", "")), delimiter)
+            if not rows:
+                raise ApiError(400, "没有可导入的数据")
+            result = self.store.upsert_many(rows)
+            self._send_json(result)
+            return
+
+        if method == "POST" and path == "/api/accounts/bulk-delete":
+            payload = self._read_json()
+            emails = payload.get("emails", [])
+            if not isinstance(emails, list):
+                raise ApiError(400, "emails 必须是数组")
+            removed = self.store.delete_many([str(item) for item in emails])
+            self._send_json({"removed": removed})
+            return
+
+        if method == "POST" and path == "/api/accounts/delete-all":
+            removed = self.store.clear()
+            self._send_json({"removed": removed})
+            return
+
+        if method == "POST" and path == "/api/accounts":
+            payload = self._read_json()
+            result = self.store.upsert_many(
+                [
+                    {
+                        "email": str(payload.get("email", "")),
+                        "password": str(payload.get("password", "")),
+                        "client_id": str(payload.get("client_id", "")),
+                        "refresh_token": str(payload.get("refresh_token", "")),
+                    }
+                ]
+            )
+            self._send_json(result)
+            return
+
+        account_match = re.fullmatch(r"/api/accounts/([^/]+)(?:/(.*))?", path)
+        if not account_match:
+            raise ApiError(404, "API 不存在")
+
+        email_address = urllib.parse.unquote(account_match.group(1))
+        action = account_match.group(2) or ""
+        account = self.store.get(email_address)
+
+        if method == "DELETE" and action == "":
+            self.store.delete(email_address)
+            self._send_json({"ok": True})
+            return
+
+        if method == "POST" and action == "refresh":
+            token = redeem_refresh_token(account)
+            self.store.update_token(account["email"], token.refresh_token, token.scope, token.expires_in)
+            self._send_json(
+                {
+                    "ok": True,
+                    "email": account["email"],
+                    "expires_in": token.expires_in,
+                    "scope": token.scope,
+                    "received_new_refresh_token": bool(token.refresh_token),
+                }
+            )
+            return
+
+        if method == "GET" and action == "inbox":
+            mailbox = sanitize_mailbox(query.get("mailbox", ["INBOX"])[0])
+            limit = self._parse_limit(query.get("limit", [str(DEFAULT_LIMIT)])[0])
+            self._send_json(fetch_inbox_messages(account, self.store, mailbox, limit))
+            return
+
+        message_match = re.fullmatch(r"message/(\d+)", action)
+        if method == "GET" and message_match:
+            mailbox = sanitize_mailbox(query.get("mailbox", ["INBOX"])[0])
+            self._send_json(fetch_message(account, self.store, mailbox, message_match.group(1)))
+            return
+
+        raise ApiError(404, "API 不存在")
+
+    def _parse_limit(self, value: str) -> int:
+        try:
+            limit = int(value)
+        except ValueError as exc:
+            raise ApiError(400, "limit 必须是数字") from exc
+        return min(MAX_LIMIT, max(1, limit))
+
+    def _read_json(self) -> dict[str, Any]:
+        content_length = int(self.headers.get("Content-Length", "0") or "0")
+        if content_length > 5_000_000:
+            raise ApiError(413, "请求体太大")
+        raw = self.rfile.read(content_length) if content_length else b"{}"
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ApiError(400, "请求体不是有效 JSON", str(exc)) from exc
+        if not isinstance(data, dict):
+            raise ApiError(400, "请求体必须是 JSON 对象")
+        return data
+
+    def _send_json(self, payload: dict[str, Any], status: int = 200) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self._send_common_headers("application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_common_headers(self, content_type: str) -> None:
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'")
+
+    def _serve_static(self, request_path: str) -> None:
+        route = urllib.parse.unquote(request_path)
+        if route in ("", "/"):
+            route = "/index.html"
+
+        target = (WEB_DIR / route.lstrip("/")).resolve()
+        web_root = WEB_DIR.resolve()
+        if target != web_root and web_root not in target.parents:
+            raise ApiError(403, "Forbidden")
+        if not target.is_file():
+            raise ApiError(404, "页面不存在")
+
+        content_type = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        if content_type.startswith("text/") or content_type in {"application/javascript", "application/json"}:
+            content_type = f"{content_type}; charset=utf-8"
+        data = target.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self._send_common_headers(content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class LocalMailServer(ThreadingHTTPServer):
+    def __init__(self, server_address: tuple[str, int], handler_class: type[BaseHTTPRequestHandler]) -> None:
+        super().__init__(server_address, handler_class)
+        self.store = AccountStore(ACCOUNTS_FILE)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Local email account manager and inbox viewer.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8765, type=int)
+    args = parser.parse_args()
+
+    server = LocalMailServer((args.host, args.port), LocalMailHandler)
+    url = f"http://{args.host}:{server.server_port}"
+    print(f"Local Mail Manager running at {url}", flush=True)
+    print(f"Account data: {ACCOUNTS_FILE}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping...", flush=True)
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
