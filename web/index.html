@@ -16,15 +16,21 @@
             <p>导入、管理和查看您的邮箱账号</p>
           </div>
         </div>
-        <a
-          class="doc-link"
-          href="https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth"
-          target="_blank"
-          rel="noreferrer"
-        >
-          <span>&lt;/&gt;</span>
-          API 文档
-        </a>
+        <div class="top-actions">
+          <nav class="module-nav">
+            <button id="showAccountTab" class="module-tab active" type="button">邮箱管理</button>
+            <button id="showSmsTab" class="module-tab" type="button">Codex接码</button>
+          </nav>
+          <a
+            class="doc-link"
+            href="https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth"
+            target="_blank"
+            rel="noreferrer"
+          >
+            <span>&lt;/&gt;</span>
+            API 文档
+          </a>
+        </div>
       </header>
 
       <section class="card import-card">
@@ -104,6 +110,110 @@
           <label class="jump-field">
             前往
             <input id="jumpPageInput" type="number" min="1" value="1" />
+            页
+          </label>
+        </footer>
+      </section>
+    </div>
+
+    <div id="smsView" class="page-shell view-hidden">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-icon">C</div>
+          <div>
+            <h1>Codex接码</h1>
+            <p>手机号接码记录和验证码读取</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <nav class="module-nav">
+            <button id="showAccountTabFromSms" class="module-tab" type="button">邮箱管理</button>
+            <button id="showSmsTabFromSms" class="module-tab active" type="button">Codex接码</button>
+          </nav>
+        </div>
+      </header>
+
+      <section class="card import-card">
+        <div class="section-title">
+          <span class="title-icon">▤</span>
+          <h2>Codex接码导入/导出管理</h2>
+        </div>
+
+        <div class="sms-note">
+          使用格式：手机号----取码链接；美区手机号接码-实卡接码-有效期10天
+        </div>
+
+        <div class="import-controls">
+          <label class="field">
+            <span>分隔符</span>
+            <input id="smsDelimiterInput" type="text" value="----" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>搜索手机号</span>
+            <input id="smsSearch" type="search" placeholder="输入手机号搜索" autocomplete="off" />
+          </label>
+          <div class="action-bar">
+            <button id="smsChooseFileBtn" class="btn" type="button"><span>▰</span>选择文件</button>
+            <button id="smsImportBtn" class="btn primary" type="button"><span>↑</span>导入号码</button>
+            <button id="smsExportBtn" class="btn success" type="button"><span>↓</span>导出号码</button>
+            <button id="smsBulkDeleteBtn" class="btn warning" type="button"><span>▥</span>批量删除</button>
+            <button id="smsDeleteAllBtn" class="btn danger" type="button"><span>■</span>删除全部</button>
+            <button id="smsPasteImportBtn" class="btn violet" type="button"><span>▣</span>粘贴导入</button>
+          </div>
+        </div>
+
+        <input id="smsFileInput" type="file" accept=".txt,.csv,text/plain" hidden />
+        <div id="smsDropZone" class="drop-zone">
+          <span>↑</span>
+          或者将 txt 文本拖拽到此处上传（格式：手机号----取码链接）
+        </div>
+      </section>
+
+      <section class="card table-card">
+        <div class="section-title table-title">
+          <span class="title-icon">◇</span>
+          <h2>Codex接码列表</h2>
+          <button id="reloadSmsBtn" class="icon-button" type="button" title="刷新列表">↻</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="sms-table">
+            <thead>
+              <tr>
+                <th class="check-col"><input id="smsSelectAll" type="checkbox" /></th>
+                <th class="num-col">#</th>
+                <th>手机号</th>
+                <th>取码链接</th>
+                <th>说明</th>
+                <th>最近验证码</th>
+                <th>最近刷新</th>
+                <th class="actions-col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="smsRows"></tbody>
+          </table>
+        </div>
+
+        <footer class="pager">
+          <span id="smsTotalInfo">共 0 条</span>
+          <span class="divider"></span>
+          <span id="smsPageInfo">1/1 页</span>
+          <select id="smsPageSizeSelect">
+            <option value="10" selected>10 条/页</option>
+            <option value="20">20 条/页</option>
+            <option value="50">50 条/页</option>
+            <option value="100">100 条/页</option>
+          </select>
+          <div class="pager-buttons">
+            <button id="smsFirstPageBtn" class="icon-button" type="button">≪</button>
+            <button id="smsPrevPageBtn" class="icon-button" type="button">‹</button>
+            <button id="smsCurrentPageBtn" class="page-current" type="button">1</button>
+            <button id="smsNextPageBtn" class="icon-button" type="button">›</button>
+            <button id="smsLastPageBtn" class="icon-button" type="button">≫</button>
+          </div>
+          <label class="jump-field">
+            前往
+            <input id="smsJumpPageInput" type="number" min="1" value="1" />
             页
           </label>
         </footer>
@@ -193,6 +303,43 @@
           <button id="confirmPasteBtn" class="btn primary" type="button">导入</button>
           <button id="cancelPasteBtn" class="btn" type="button">取消</button>
         </div>
+      </div>
+    </div>
+
+    <div id="smsPasteModal" class="modal" hidden>
+      <div class="modal-panel paste-panel">
+        <div class="modal-head">
+          <div>
+            <h2>粘贴导入接码</h2>
+            <p>每行一条：手机号----取码链接</p>
+          </div>
+          <button id="closeSmsPasteBtn" class="icon-button" type="button">×</button>
+        </div>
+        <textarea id="smsPasteText" spellcheck="false" placeholder="+15312300687----https://example.com/api/sms"></textarea>
+        <div class="modal-actions">
+          <button id="confirmSmsPasteBtn" class="btn primary" type="button">导入</button>
+          <button id="cancelSmsPasteBtn" class="btn" type="button">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="smsDetailModal" class="modal" hidden>
+      <div class="modal-panel sms-detail-panel">
+        <div class="modal-head">
+          <div>
+            <h2 id="smsDetailTitle">短信记录</h2>
+            <p id="smsDetailMeta">-</p>
+          </div>
+          <button id="closeSmsDetailBtn" class="icon-button" type="button">×</button>
+        </div>
+        <div id="smsLatestCodeBox" class="verification-box" hidden>
+          <span class="shield">◆</span>
+          <strong>识别到验证码:</strong>
+          <code id="smsLatestCode">000000</code>
+          <button id="copySmsCodeBtn" class="btn primary" type="button"><span>⧉</span>复制</button>
+        </div>
+        <div id="smsRecordList" class="sms-record-list"></div>
+        <pre id="smsRawText" class="body-box sms-raw-box"></pre>
       </div>
     </div>
 

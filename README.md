@@ -23,6 +23,9 @@ http://127.0.0.1:8765
 - 账号保存在 `data/accounts.json`，包含邮箱、密码、client_id 和 refresh_token。
 - 页面支持选择 txt/csv 文件、拖拽上传、粘贴导入、导出账号、批量删除和删除全部。
 - 账号列表中的复制按钮会复制完整字段；表格里长 client_id / refresh_token 只做截断显示。
+- 顶部可以在“邮箱管理”和“Codex接码”之间切换。
+- Codex 接码数据保存在 `data/sms_numbers.json`，导入格式为 `手机号----取码链接`。
+- Codex 接码会通过本地后端请求取码链接，解析短信记录并识别 4-8 位验证码。
 - 当前实现使用 Microsoft OAuth refresh token 换取 IMAP access token，然后连接 `outlook.office365.com:993` 读取 `INBOX`。
 - “收件箱/垃圾箱”会进入邮件列表页；“垃圾箱”按钮默认读取 Outlook 的 `Junk Email` 文件夹。
 - 邮件详情会自动识别 4-8 位验证码并提供复制按钮。

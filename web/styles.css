@@ -144,6 +144,37 @@ p {
   font-size: 12px;
 }
 
+.top-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: flex-end;
+}
+
+.module-nav {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid #dbe2ff;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.module-tab {
+  min-height: 34px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: #5f75a7;
+  font-weight: 800;
+  padding: 0 14px;
+}
+
+.module-tab.active {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
 .card {
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -305,6 +336,16 @@ textarea:focus {
   outline-offset: -6px;
   background: #f5f7ff;
   color: var(--blue);
+}
+
+.sms-note {
+  margin-top: 18px;
+  border: 1px solid #dbe2ff;
+  border-radius: 8px;
+  background: #f8f9ff;
+  color: #5f75a7;
+  padding: 12px 14px;
+  font-weight: 700;
 }
 
 .table-card {
@@ -611,6 +652,21 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+.sms-table {
+  min-width: 1260px;
+}
+
+.sms-url-cell {
+  display: inline-flex;
+  max-width: 300px;
+  align-items: center;
+  gap: 10px;
+}
+
+.sms-row-actions {
+  min-width: 210px;
+}
+
 .code-wrap {
   display: inline-flex;
   align-items: center;
@@ -703,6 +759,10 @@ input[type="checkbox"] {
   padding: 38px 36px 28px;
 }
 
+.sms-detail-panel {
+  width: min(920px, calc(100vw - 32px));
+}
+
 .floating-close {
   position: absolute;
   top: 14px;
@@ -776,6 +836,10 @@ input[type="checkbox"] {
   min-height: 36px;
 }
 
+.sms-detail-panel .verification-box {
+  margin: 18px 20px 0;
+}
+
 .content-label {
   margin-top: 26px;
   color: #64748b;
@@ -784,6 +848,43 @@ input[type="checkbox"] {
 
 .message-body-container {
   margin-top: 14px;
+}
+
+.sms-record-list {
+  display: grid;
+  gap: 10px;
+  padding: 18px 20px;
+}
+
+.sms-record {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcff;
+  padding: 12px;
+}
+
+.sms-record-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sms-record p {
+  overflow-wrap: anywhere;
+  color: #111827;
+}
+
+.sms-raw-box {
+  margin: 0 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcff;
+  padding: 12px;
 }
 
 .email-frame {
@@ -892,8 +993,14 @@ input[type="checkbox"] {
   .action-bar,
   .action-bar .btn,
   .mail-page-actions,
-  .mail-page-actions .btn {
+  .mail-page-actions .btn,
+  .top-actions,
+  .module-nav {
     width: 100%;
+  }
+
+  .module-tab {
+    flex: 1;
   }
 
   .current-card {

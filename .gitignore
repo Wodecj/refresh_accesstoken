@@ -1,4 +1,5 @@
 data/accounts.json
+data/sms_numbers.json
 data/*.tmp
 *.log
 __pycache__/

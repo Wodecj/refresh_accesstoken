@@ -1,10 +1,16 @@
 const state = {
   accounts: [],
   selected: new Set(),
+  smsNumbers: [],
+  smsSelected: new Set(),
   page: 1,
   pageSize: 10,
+  smsPage: 1,
+  smsPageSize: 10,
   fileText: "",
   fileName: "",
+  smsFileText: "",
+  smsFileName: "",
   busy: false,
   selectedEmail: null,
   mailbox: "INBOX",
@@ -18,7 +24,12 @@ const state = {
 
 const els = {
   accountView: document.querySelector("#accountView"),
+  smsView: document.querySelector("#smsView"),
   mailView: document.querySelector("#mailView"),
+  showAccountTab: document.querySelector("#showAccountTab"),
+  showSmsTab: document.querySelector("#showSmsTab"),
+  showAccountTabFromSms: document.querySelector("#showAccountTabFromSms"),
+  showSmsTabFromSms: document.querySelector("#showSmsTabFromSms"),
   delimiterInput: document.querySelector("#delimiterInput"),
   accountSearch: document.querySelector("#accountSearch"),
   chooseFileBtn: document.querySelector("#chooseFileBtn"),
@@ -41,11 +52,47 @@ const els = {
   nextPageBtn: document.querySelector("#nextPageBtn"),
   lastPageBtn: document.querySelector("#lastPageBtn"),
   jumpPageInput: document.querySelector("#jumpPageInput"),
+  smsDelimiterInput: document.querySelector("#smsDelimiterInput"),
+  smsSearch: document.querySelector("#smsSearch"),
+  smsChooseFileBtn: document.querySelector("#smsChooseFileBtn"),
+  smsImportBtn: document.querySelector("#smsImportBtn"),
+  smsExportBtn: document.querySelector("#smsExportBtn"),
+  smsBulkDeleteBtn: document.querySelector("#smsBulkDeleteBtn"),
+  smsDeleteAllBtn: document.querySelector("#smsDeleteAllBtn"),
+  smsPasteImportBtn: document.querySelector("#smsPasteImportBtn"),
+  smsFileInput: document.querySelector("#smsFileInput"),
+  smsDropZone: document.querySelector("#smsDropZone"),
+  reloadSmsBtn: document.querySelector("#reloadSmsBtn"),
+  smsRows: document.querySelector("#smsRows"),
+  smsSelectAll: document.querySelector("#smsSelectAll"),
+  smsTotalInfo: document.querySelector("#smsTotalInfo"),
+  smsPageInfo: document.querySelector("#smsPageInfo"),
+  smsPageSizeSelect: document.querySelector("#smsPageSizeSelect"),
+  smsFirstPageBtn: document.querySelector("#smsFirstPageBtn"),
+  smsPrevPageBtn: document.querySelector("#smsPrevPageBtn"),
+  smsCurrentPageBtn: document.querySelector("#smsCurrentPageBtn"),
+  smsNextPageBtn: document.querySelector("#smsNextPageBtn"),
+  smsLastPageBtn: document.querySelector("#smsLastPageBtn"),
+  smsJumpPageInput: document.querySelector("#smsJumpPageInput"),
   pasteModal: document.querySelector("#pasteModal"),
   pasteText: document.querySelector("#pasteText"),
   closePasteBtn: document.querySelector("#closePasteBtn"),
   confirmPasteBtn: document.querySelector("#confirmPasteBtn"),
   cancelPasteBtn: document.querySelector("#cancelPasteBtn"),
+  smsPasteModal: document.querySelector("#smsPasteModal"),
+  smsPasteText: document.querySelector("#smsPasteText"),
+  closeSmsPasteBtn: document.querySelector("#closeSmsPasteBtn"),
+  confirmSmsPasteBtn: document.querySelector("#confirmSmsPasteBtn"),
+  cancelSmsPasteBtn: document.querySelector("#cancelSmsPasteBtn"),
+  smsDetailModal: document.querySelector("#smsDetailModal"),
+  smsDetailTitle: document.querySelector("#smsDetailTitle"),
+  smsDetailMeta: document.querySelector("#smsDetailMeta"),
+  closeSmsDetailBtn: document.querySelector("#closeSmsDetailBtn"),
+  smsLatestCodeBox: document.querySelector("#smsLatestCodeBox"),
+  smsLatestCode: document.querySelector("#smsLatestCode"),
+  copySmsCodeBtn: document.querySelector("#copySmsCodeBtn"),
+  smsRecordList: document.querySelector("#smsRecordList"),
+  smsRawText: document.querySelector("#smsRawText"),
   backToAccountsBtn: document.querySelector("#backToAccountsBtn"),
   refreshMailBtn: document.querySelector("#refreshMailBtn"),
   currentMailboxText: document.querySelector("#currentMailboxText"),
@@ -115,6 +162,14 @@ function setBusy(value) {
     els.deleteAllBtn,
     els.pasteImportBtn,
     els.reloadAccountsBtn,
+    els.smsChooseFileBtn,
+    els.smsImportBtn,
+    els.smsExportBtn,
+    els.smsBulkDeleteBtn,
+    els.smsDeleteAllBtn,
+    els.smsPasteImportBtn,
+    els.reloadSmsBtn,
+    els.confirmSmsPasteBtn,
     els.confirmPasteBtn,
     els.refreshMailBtn,
   ]) {
@@ -125,14 +180,22 @@ function setBusy(value) {
 
 function syncActionState() {
   const hasAccounts = state.accounts.length > 0;
+  const hasSmsNumbers = state.smsNumbers.length > 0;
   els.exportBtn.disabled = state.busy || !hasAccounts;
   els.deleteAllBtn.disabled = state.busy || !hasAccounts;
   els.bulkDeleteBtn.disabled = state.busy || state.selected.size === 0;
+  els.smsExportBtn.disabled = state.busy || !hasSmsNumbers;
+  els.smsDeleteAllBtn.disabled = state.busy || !hasSmsNumbers;
+  els.smsBulkDeleteBtn.disabled = state.busy || state.smsSelected.size === 0;
   els.refreshMailBtn.disabled = state.busy || !state.selectedEmail;
 }
 
 function delimiter() {
   return els.delimiterInput.value || "----";
+}
+
+function smsDelimiter() {
+  return els.smsDelimiterInput.value || "----";
 }
 
 function filteredAccounts() {
@@ -147,6 +210,19 @@ function filteredAccounts() {
   });
 }
 
+function filteredSmsNumbers() {
+  const keyword = els.smsSearch.value.trim().toLowerCase();
+  if (!keyword) return state.smsNumbers;
+  return state.smsNumbers.filter((item) => {
+    return (
+      item.phone.toLowerCase().includes(keyword) ||
+      item.url.toLowerCase().includes(keyword) ||
+      (item.note || "").toLowerCase().includes(keyword) ||
+      (item.last_code || "").toLowerCase().includes(keyword)
+    );
+  });
+}
+
 function currentPageData() {
   const rows = filteredAccounts();
   const totalPages = Math.max(1, Math.ceil(rows.length / state.pageSize));
@@ -156,6 +232,20 @@ function currentPageData() {
   return {
     rows,
     visible: rows.slice(start, start + state.pageSize),
+    totalPages,
+    start,
+  };
+}
+
+function currentSmsPageData() {
+  const rows = filteredSmsNumbers();
+  const totalPages = Math.max(1, Math.ceil(rows.length / state.smsPageSize));
+  if (state.smsPage > totalPages) state.smsPage = totalPages;
+  if (state.smsPage < 1) state.smsPage = 1;
+  const start = (state.smsPage - 1) * state.smsPageSize;
+  return {
+    rows,
+    visible: rows.slice(start, start + state.smsPageSize),
     totalPages,
     start,
   };
@@ -381,6 +471,363 @@ async function loadAccounts() {
   }
 }
 
+function renderSmsNumbers() {
+  const { rows, visible, totalPages, start } = currentSmsPageData();
+  els.smsRows.replaceChildren();
+
+  if (!visible.length) {
+    const tr = document.createElement("tr");
+    tr.className = "empty-row";
+    const td = document.createElement("td");
+    td.colSpan = 8;
+    td.textContent = state.smsNumbers.length ? "没有匹配的接码手机号。" : "还没有导入接码手机号。";
+    tr.append(td);
+    els.smsRows.append(tr);
+  } else {
+    visible.forEach((item, index) => {
+      const tr = document.createElement("tr");
+
+      const checkTd = document.createElement("td");
+      checkTd.className = "check-col";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = state.smsSelected.has(item.phone);
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) {
+          state.smsSelected.add(item.phone);
+        } else {
+          state.smsSelected.delete(item.phone);
+        }
+        renderSmsNumbers();
+      });
+      checkTd.append(checkbox);
+
+      const numTd = document.createElement("td");
+      numTd.className = "num-col";
+      numTd.textContent = String(start + index + 1);
+
+      const phoneTd = document.createElement("td");
+      const phoneWrap = document.createElement("span");
+      phoneWrap.className = "email-cell";
+      const phoneText = document.createElement("span");
+      phoneText.textContent = item.phone;
+      phoneWrap.append(phoneText, copyButton(item.phone, "手机号"));
+      phoneTd.append(phoneWrap);
+
+      const urlTd = document.createElement("td");
+      const urlWrap = document.createElement("span");
+      urlWrap.className = "sms-url-cell";
+      const urlText = document.createElement("span");
+      urlText.className = "secret-chip";
+      urlText.title = item.url_masked || item.url;
+      urlText.textContent = item.url_masked || truncateSecret(item.url);
+      urlWrap.append(urlText, copyButton(item.url, "取码链接"));
+      urlTd.append(urlWrap);
+
+      const noteTd = document.createElement("td");
+      noteTd.textContent = item.note || "-";
+
+      const codeTd = document.createElement("td");
+      codeTd.id = `sms-code-${smsDomKey(item.phone)}`;
+      renderSmsCodeCell(codeTd, item);
+
+      const fetchedTd = document.createElement("td");
+      fetchedTd.id = `sms-fetched-${smsDomKey(item.phone)}`;
+      fetchedTd.textContent = formatIsoDate(item.last_fetched_at) || "-";
+
+      const actionsTd = document.createElement("td");
+      const actions = document.createElement("div");
+      actions.className = "row-actions sms-row-actions";
+      actions.append(
+        actionButton("取码", "btn primary", () => refreshSms(item.phone, true)),
+        actionButton("记录", "btn primary", () => refreshSms(item.phone, true)),
+        actionButton("删除", "btn danger", () => deleteSmsNumber(item.phone)),
+      );
+      actionsTd.append(actions);
+
+      tr.append(checkTd, numTd, phoneTd, urlTd, noteTd, codeTd, fetchedTd, actionsTd);
+      els.smsRows.append(tr);
+    });
+  }
+
+  const visiblePhones = visible.map((item) => item.phone);
+  const checkedVisible = visiblePhones.filter((phone) => state.smsSelected.has(phone)).length;
+  els.smsSelectAll.checked = visiblePhones.length > 0 && checkedVisible === visiblePhones.length;
+  els.smsSelectAll.indeterminate = checkedVisible > 0 && checkedVisible < visiblePhones.length;
+  els.smsTotalInfo.textContent = `共 ${rows.length} 条`;
+  els.smsPageInfo.textContent = `${state.smsPage}/${totalPages} 页`;
+  els.smsCurrentPageBtn.textContent = String(state.smsPage);
+  els.smsJumpPageInput.value = String(state.smsPage);
+  els.smsFirstPageBtn.disabled = state.smsPage <= 1;
+  els.smsPrevPageBtn.disabled = state.smsPage <= 1;
+  els.smsNextPageBtn.disabled = state.smsPage >= totalPages;
+  els.smsLastPageBtn.disabled = state.smsPage >= totalPages;
+  syncActionState();
+}
+
+function smsDomKey(value) {
+  return String(value).replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
+function renderSmsCodeCell(cell, item) {
+  cell.replaceChildren();
+  if (item.last_code) {
+    const wrap = document.createElement("span");
+    wrap.className = "code-wrap";
+    const code = document.createElement("span");
+    code.className = "code-pill";
+    code.textContent = item.last_code;
+    wrap.append(code, copyButton(item.last_code, "验证码"));
+    cell.append(wrap);
+    return;
+  }
+  const empty = document.createElement("span");
+  empty.className = "code-empty";
+  empty.textContent = item.loading ? "取码中" : "-";
+  cell.append(empty);
+}
+
+function updateSmsRow(item) {
+  const codeCell = document.querySelector(`#sms-code-${smsDomKey(item.phone)}`);
+  if (codeCell) renderSmsCodeCell(codeCell, item);
+  const fetchedCell = document.querySelector(`#sms-fetched-${smsDomKey(item.phone)}`);
+  if (fetchedCell) fetchedCell.textContent = formatIsoDate(item.last_fetched_at) || "-";
+}
+
+async function loadSmsNumbers() {
+  try {
+    setBusy(true);
+    const payload = await api("/api/sms-numbers");
+    state.smsNumbers = payload.numbers || [];
+    const existing = new Set(state.smsNumbers.map((item) => item.phone));
+    state.smsSelected = new Set([...state.smsSelected].filter((phone) => existing.has(phone)));
+    renderSmsNumbers();
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function importSmsText(text, sourceLabel = "文本") {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    showToast("没有可导入的数据。", "error");
+    return;
+  }
+
+  try {
+    setBusy(true);
+    const result = await api("/api/sms-numbers/import", {
+      method: "POST",
+      body: JSON.stringify({ text: trimmed, delimiter: smsDelimiter() }),
+    });
+    state.smsFileText = "";
+    state.smsFileName = "";
+    await loadSmsNumbers();
+    const skipped = result.skipped?.length ? `，跳过 ${result.skipped.length} 行` : "";
+    showToast(`${sourceLabel}导入完成：新增 ${result.created}，更新 ${result.updated}${skipped}`);
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function handleSmsFile(file) {
+  if (!file) return;
+  try {
+    state.smsFileText = await file.text();
+    state.smsFileName = file.name;
+    showToast(`已选择 ${file.name}，点击“导入号码”开始导入`);
+  } catch (error) {
+    showToast(`读取文件失败：${error.message}`, "error");
+  }
+}
+
+async function exportSmsNumbers() {
+  try {
+    setBusy(true);
+    const payload = await api(`/api/sms-numbers/export?delimiter=${encodeURIComponent(smsDelimiter())}`);
+    const blob = new Blob([payload.text || ""], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = payload.filename || "sms_numbers.txt";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast("接码号码已导出。");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function deleteSmsNumber(phone) {
+  if (!window.confirm(`删除 ${phone}？`)) return;
+  try {
+    setBusy(true);
+    await api(`/api/sms-numbers/${encodeURIComponent(phone)}`, { method: "DELETE" });
+    state.smsSelected.delete(phone);
+    await loadSmsNumbers();
+    showToast("接码号码已删除。");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function bulkDeleteSmsNumbers() {
+  const phones = [...state.smsSelected];
+  if (!phones.length) {
+    showToast("请先勾选手机号。", "error");
+    return;
+  }
+  if (!window.confirm(`删除已选择的 ${phones.length} 个手机号？`)) return;
+
+  try {
+    setBusy(true);
+    const result = await api("/api/sms-numbers/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ phones }),
+    });
+    state.smsSelected.clear();
+    await loadSmsNumbers();
+    showToast(`已删除 ${result.removed} 个手机号。`);
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function deleteAllSmsNumbers() {
+  if (!state.smsNumbers.length) return;
+  if (!window.confirm(`删除全部 ${state.smsNumbers.length} 个手机号？此操作不可撤销。`)) return;
+
+  try {
+    setBusy(true);
+    const result = await api("/api/sms-numbers/delete-all", { method: "POST" });
+    state.smsSelected.clear();
+    await loadSmsNumbers();
+    showToast(`已删除 ${result.removed} 个手机号。`);
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function refreshSms(phone, openDetail = false) {
+  const item = state.smsNumbers.find((entry) => entry.phone === phone);
+  if (!item) return;
+
+  try {
+    item.loading = true;
+    updateSmsRow(item);
+    setBusy(true);
+    const payload = await api(`/api/sms-numbers/${encodeURIComponent(phone)}/messages`);
+    item.last_code = payload.latest_code || "";
+    item.last_record_count = payload.record_count;
+    item.last_fetched_at = payload.fetched_at;
+    item.loading = false;
+    updateSmsRow(item);
+    if (openDetail) renderSmsDetail(item, payload);
+    showToast(item.last_code ? `验证码 ${item.last_code}` : "未识别到验证码。");
+  } catch (error) {
+    item.loading = false;
+    updateSmsRow(item);
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+function renderSmsDetail(item, payload) {
+  els.smsDetailTitle.textContent = `${item.phone} 短信记录`;
+  els.smsDetailMeta.textContent = `${item.note || ""} · ${payload.fetched_at || ""}`;
+  els.smsLatestCodeBox.hidden = !payload.latest_code;
+  els.smsLatestCode.textContent = payload.latest_code || "";
+  els.smsRecordList.replaceChildren();
+
+  const records = payload.records || [];
+  if (!records.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "取码接口没有返回短信记录。";
+    els.smsRecordList.append(empty);
+  } else {
+    for (const record of records) {
+      const row = document.createElement("article");
+      row.className = "sms-record";
+      const head = document.createElement("div");
+      head.className = "sms-record-head";
+      const time = document.createElement("span");
+      time.textContent = record.time || "未提供时间";
+      const code = document.createElement("span");
+      code.className = record.code ? "status-pill ok" : "status-pill unknown";
+      code.textContent = record.code ? `验证码 ${record.code}` : "未识别";
+      head.append(time, code);
+      const text = document.createElement("p");
+      text.textContent = record.text || "";
+      row.append(head, text);
+      els.smsRecordList.append(row);
+    }
+  }
+
+  els.smsRawText.textContent = payload.raw_text || "";
+  els.smsRawText.hidden = !payload.raw_text;
+  els.smsDetailModal.hidden = false;
+}
+
+function openSmsPasteModal() {
+  els.smsPasteModal.hidden = false;
+  window.setTimeout(() => els.smsPasteText.focus(), 0);
+}
+
+function closeSmsPasteModal() {
+  els.smsPasteModal.hidden = true;
+}
+
+function closeSmsDetailModal() {
+  els.smsDetailModal.hidden = true;
+  els.smsRecordList.replaceChildren();
+  els.smsRawText.textContent = "";
+}
+
+function showSmsView() {
+  els.accountView.classList.add("view-hidden");
+  els.mailView.classList.add("view-hidden");
+  els.smsView.classList.remove("view-hidden");
+  closeMessageModal();
+  setActiveModule("sms");
+  if (!state.smsNumbers.length) loadSmsNumbers();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function showAccountModule() {
+  els.smsView.classList.add("view-hidden");
+  els.mailView.classList.add("view-hidden");
+  els.accountView.classList.remove("view-hidden");
+  closeSmsDetailModal();
+  setActiveModule("account");
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function setActiveModule(moduleName) {
+  const accountActive = moduleName === "account";
+  for (const button of [els.showAccountTab, els.showAccountTabFromSms]) {
+    button.classList.toggle("active", accountActive);
+  }
+  for (const button of [els.showSmsTab, els.showSmsTabFromSms]) {
+    button.classList.toggle("active", !accountActive);
+  }
+}
+
 async function importText(text, sourceLabel = "文本") {
   const trimmed = text.trim();
   if (!trimmed) {
@@ -504,6 +951,7 @@ function closePasteModal() {
 }
 
 function showAccountView() {
+  els.smsView.classList.add("view-hidden");
   els.mailView.classList.add("view-hidden");
   els.accountView.classList.remove("view-hidden");
   state.codeGeneration += 1;
@@ -511,6 +959,7 @@ function showAccountView() {
   state.messages = [];
   state.mailPage = 1;
   closeMessageModal();
+  setActiveModule("account");
   window.scrollTo({ top: 0, behavior: "instant" });
   syncActionState();
 }
@@ -522,6 +971,7 @@ function openMailbox(email, mailbox, label) {
   state.messages = [];
   state.mailPage = 1;
   els.accountView.classList.add("view-hidden");
+  els.smsView.classList.add("view-hidden");
   els.mailView.classList.remove("view-hidden");
   renderMailRows();
   syncMailboxHeader();
@@ -710,6 +1160,12 @@ function goToPage(page) {
   renderAccounts();
 }
 
+function goToSmsPage(page) {
+  const totalPages = currentSmsPageData().totalPages;
+  state.smsPage = Math.min(totalPages, Math.max(1, page));
+  renderSmsNumbers();
+}
+
 function goToMailPage(page) {
   const totalPages = currentMailPageData().totalPages;
   state.mailPage = Math.min(totalPages, Math.max(1, page));
@@ -829,6 +1285,10 @@ function closeMessageModal() {
 
 els.chooseFileBtn.addEventListener("click", () => els.fileInput.click());
 els.fileInput.addEventListener("change", () => handleFile(els.fileInput.files?.[0]));
+els.showAccountTab.addEventListener("click", showAccountModule);
+els.showSmsTab.addEventListener("click", showSmsView);
+els.showAccountTabFromSms.addEventListener("click", showAccountModule);
+els.showSmsTabFromSms.addEventListener("click", showSmsView);
 els.importBtn.addEventListener("click", () => {
   if (state.fileText) {
     importText(state.fileText, state.fileName || "文件");
@@ -868,6 +1328,46 @@ els.nextPageBtn.addEventListener("click", () => goToPage(state.page + 1));
 els.lastPageBtn.addEventListener("click", () => goToPage(currentPageData().totalPages));
 els.jumpPageInput.addEventListener("change", () => goToPage(Number(els.jumpPageInput.value) || 1));
 
+els.smsChooseFileBtn.addEventListener("click", () => els.smsFileInput.click());
+els.smsFileInput.addEventListener("change", () => handleSmsFile(els.smsFileInput.files?.[0]));
+els.smsImportBtn.addEventListener("click", () => {
+  if (state.smsFileText) {
+    importSmsText(state.smsFileText, state.smsFileName || "文件");
+  } else {
+    openSmsPasteModal();
+  }
+});
+els.smsExportBtn.addEventListener("click", exportSmsNumbers);
+els.smsBulkDeleteBtn.addEventListener("click", bulkDeleteSmsNumbers);
+els.smsDeleteAllBtn.addEventListener("click", deleteAllSmsNumbers);
+els.smsPasteImportBtn.addEventListener("click", openSmsPasteModal);
+els.reloadSmsBtn.addEventListener("click", loadSmsNumbers);
+els.smsSearch.addEventListener("input", () => {
+  state.smsPage = 1;
+  renderSmsNumbers();
+});
+els.smsPageSizeSelect.addEventListener("change", () => {
+  state.smsPageSize = Number(els.smsPageSizeSelect.value);
+  state.smsPage = 1;
+  renderSmsNumbers();
+});
+els.smsSelectAll.addEventListener("change", () => {
+  const { visible } = currentSmsPageData();
+  for (const item of visible) {
+    if (els.smsSelectAll.checked) {
+      state.smsSelected.add(item.phone);
+    } else {
+      state.smsSelected.delete(item.phone);
+    }
+  }
+  renderSmsNumbers();
+});
+els.smsFirstPageBtn.addEventListener("click", () => goToSmsPage(1));
+els.smsPrevPageBtn.addEventListener("click", () => goToSmsPage(state.smsPage - 1));
+els.smsNextPageBtn.addEventListener("click", () => goToSmsPage(state.smsPage + 1));
+els.smsLastPageBtn.addEventListener("click", () => goToSmsPage(currentSmsPageData().totalPages));
+els.smsJumpPageInput.addEventListener("change", () => goToSmsPage(Number(els.smsJumpPageInput.value) || 1));
+
 els.closePasteBtn.addEventListener("click", closePasteModal);
 els.cancelPasteBtn.addEventListener("click", closePasteModal);
 els.confirmPasteBtn.addEventListener("click", async () => {
@@ -876,6 +1376,22 @@ els.confirmPasteBtn.addEventListener("click", async () => {
 });
 els.pasteModal.addEventListener("click", (event) => {
   if (event.target === els.pasteModal) closePasteModal();
+});
+
+els.closeSmsPasteBtn.addEventListener("click", closeSmsPasteModal);
+els.cancelSmsPasteBtn.addEventListener("click", closeSmsPasteModal);
+els.confirmSmsPasteBtn.addEventListener("click", async () => {
+  await importSmsText(els.smsPasteText.value, "粘贴文本");
+  closeSmsPasteModal();
+});
+els.smsPasteModal.addEventListener("click", (event) => {
+  if (event.target === els.smsPasteModal) closeSmsPasteModal();
+});
+
+els.closeSmsDetailBtn.addEventListener("click", closeSmsDetailModal);
+els.copySmsCodeBtn.addEventListener("click", () => copyText(els.smsLatestCode.textContent, "验证码"));
+els.smsDetailModal.addEventListener("click", (event) => {
+  if (event.target === els.smsDetailModal) closeSmsDetailModal();
 });
 
 els.backToAccountsBtn.addEventListener("click", showAccountView);
@@ -902,11 +1418,19 @@ for (const eventName of ["dragenter", "dragover"]) {
     event.preventDefault();
     els.dropZone.classList.add("dragging");
   });
+  els.smsDropZone.addEventListener(eventName, (event) => {
+    event.preventDefault();
+    els.smsDropZone.classList.add("dragging");
+  });
 }
 for (const eventName of ["dragleave", "drop"]) {
   els.dropZone.addEventListener(eventName, (event) => {
     event.preventDefault();
     els.dropZone.classList.remove("dragging");
+  });
+  els.smsDropZone.addEventListener(eventName, (event) => {
+    event.preventDefault();
+    els.smsDropZone.classList.remove("dragging");
   });
 }
 els.dropZone.addEventListener("drop", (event) => {
@@ -914,11 +1438,19 @@ els.dropZone.addEventListener("drop", (event) => {
   handleFile(file);
 });
 els.dropZone.addEventListener("click", () => els.fileInput.click());
+els.smsDropZone.addEventListener("drop", (event) => {
+  const file = event.dataTransfer?.files?.[0];
+  handleSmsFile(file);
+});
+els.smsDropZone.addEventListener("click", () => els.smsFileInput.click());
 
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
   if (!els.pasteModal.hidden) closePasteModal();
+  if (!els.smsPasteModal.hidden) closeSmsPasteModal();
+  if (!els.smsDetailModal.hidden) closeSmsDetailModal();
   if (!els.messageModal.hidden) closeMessageModal();
 });
 
 loadAccounts();
+loadSmsNumbers();

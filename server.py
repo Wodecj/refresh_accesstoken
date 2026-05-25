@@ -35,6 +35,7 @@ BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 DATA_DIR = BASE_DIR / "data"
 ACCOUNTS_FILE = DATA_DIR / "accounts.json"
+SMS_NUMBERS_FILE = DATA_DIR / "sms_numbers.json"
 
 TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 IMAP_HOST = "outlook.office365.com"
@@ -125,6 +126,27 @@ def mask_secret(value: str | None, keep: int = 4) -> str:
     if len(value) <= keep * 2:
         return "*" * len(value)
     return f"{value[:keep]}...{value[-keep:]}"
+
+
+def mask_url(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        parsed = urllib.parse.urlparse(value)
+    except Exception:
+        return mask_secret(value)
+
+    host = parsed.netloc or ""
+    path = parsed.path or ""
+    query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    masked_query = []
+    for key, item_value in query:
+        if key.lower() in {"token", "access_token", "key", "api_key", "apikey"}:
+            masked_query.append((key, mask_secret(item_value)))
+        else:
+            masked_query.append((key, item_value))
+    query_text = urllib.parse.urlencode(masked_query)
+    return urllib.parse.urlunparse((parsed.scheme, host, path, "", query_text, ""))
 
 
 def decode_mime(value: str | None) -> str:
@@ -552,6 +574,276 @@ def parse_import_text(text: str, delimiter: str = "----") -> list[dict[str, str]
     return rows
 
 
+class SmsNumberStore:
+    default_note = "美区手机号接码-实卡接码-有效期10天"
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            self._write({"numbers": []})
+
+    def _read(self) -> dict[str, Any]:
+        try:
+            with self.path.open("r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except FileNotFoundError:
+            data = {"numbers": []}
+        except json.JSONDecodeError as exc:
+            raise ApiError(500, "接码数据文件不是有效 JSON", str(exc)) from exc
+        if not isinstance(data, dict) or not isinstance(data.get("numbers"), list):
+            raise ApiError(500, "接码数据文件结构不正确")
+        return data
+
+    def _write(self, data: dict[str, Any]) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp, self.path)
+
+    def list_public(self) -> list[dict[str, Any]]:
+        data = self._read()
+        numbers = sorted(data["numbers"], key=lambda item: item.get("phone", ""))
+        return [self._public(item) for item in numbers]
+
+    def export_text(self, delimiter: str) -> str:
+        data = self._read()
+        numbers = sorted(data["numbers"], key=lambda item: item.get("phone", ""))
+        return "\n".join(delimiter.join([str(item.get("phone", "")), str(item.get("url", ""))]) for item in numbers)
+
+    def get(self, phone: str) -> dict[str, Any]:
+        normalized = self._normalize_phone(phone)
+        for item in self._read()["numbers"]:
+            if item.get("phone") == normalized:
+                return item
+        raise ApiError(404, "手机号不存在")
+
+    def upsert_many(self, rows: list[dict[str, str]]) -> dict[str, Any]:
+        data = self._read()
+        numbers = data["numbers"]
+        created = 0
+        updated = 0
+        skipped: list[dict[str, Any]] = []
+        by_phone = {item.get("phone"): item for item in numbers}
+
+        for row in rows:
+            try:
+                number = self._normalize_number(row)
+            except ApiError as exc:
+                skipped.append({"phone": row.get("phone", ""), "reason": exc.message})
+                continue
+
+            existing = by_phone.get(number["phone"])
+            stamp = now_iso()
+            if existing:
+                existing.update(number)
+                existing["updated_at"] = stamp
+                updated += 1
+            else:
+                number["created_at"] = stamp
+                number["updated_at"] = stamp
+                numbers.append(number)
+                by_phone[number["phone"]] = number
+                created += 1
+
+        self._write(data)
+        return {"created": created, "updated": updated, "skipped": skipped}
+
+    def delete(self, phone: str) -> None:
+        normalized = self._normalize_phone(phone)
+        data = self._read()
+        before = len(data["numbers"])
+        data["numbers"] = [item for item in data["numbers"] if item.get("phone") != normalized]
+        if len(data["numbers"]) == before:
+            raise ApiError(404, "手机号不存在")
+        self._write(data)
+
+    def delete_many(self, phones: list[str]) -> int:
+        normalized = {self._normalize_phone(phone) for phone in phones if phone.strip()}
+        if not normalized:
+            return 0
+        data = self._read()
+        before = len(data["numbers"])
+        data["numbers"] = [item for item in data["numbers"] if item.get("phone") not in normalized]
+        removed = before - len(data["numbers"])
+        if removed:
+            self._write(data)
+        return removed
+
+    def clear(self) -> int:
+        data = self._read()
+        count = len(data["numbers"])
+        if count:
+            data["numbers"] = []
+            self._write(data)
+        return count
+
+    def update_fetch(self, phone: str, latest_code: str, record_count: int) -> None:
+        data = self._read()
+        normalized = self._normalize_phone(phone)
+        for item in data["numbers"]:
+            if item.get("phone") == normalized:
+                item["last_code"] = latest_code
+                item["last_record_count"] = record_count
+                item["last_fetched_at"] = now_iso()
+                item["updated_at"] = now_iso()
+                self._write(data)
+                return
+
+    def _normalize_number(self, row: dict[str, str]) -> dict[str, str]:
+        phone = self._normalize_phone(row.get("phone", ""))
+        url = (row.get("url") or "").strip()
+        url_match = re.search(r"https?://[^\s，。]+", url)
+        if url_match:
+            url = url_match.group(0)
+        url = url.rstrip("?.。．,，;；")
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ApiError(400, "取码链接必须是 http 或 https URL")
+        return {"phone": phone, "url": url, "note": self.default_note}
+
+    def _normalize_phone(self, value: str) -> str:
+        phone = (value or "").strip().replace(" ", "")
+        if not re.fullmatch(r"\+?\d{6,20}", phone):
+            raise ApiError(400, "手机号格式不正确")
+        if not phone.startswith("+"):
+            phone = f"+{phone}"
+        return phone
+
+    def _public(self, item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "phone": item.get("phone", ""),
+            "url": item.get("url", ""),
+            "url_masked": mask_url(item.get("url", "")),
+            "note": item.get("note") or self.default_note,
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+            "last_code": item.get("last_code", ""),
+            "last_record_count": item.get("last_record_count"),
+            "last_fetched_at": item.get("last_fetched_at"),
+        }
+
+
+def parse_sms_import_text(text: str, delimiter: str = "----") -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split(delimiter, 1)
+        if len(parts) != 2:
+            rows.append({"phone": "", "url": ""})
+            continue
+        rows.append({"phone": parts[0].strip(), "url": parts[1].strip()})
+    return rows
+
+
+def extract_sms_code(text: str) -> str:
+    compact = re.sub(r"\s+", " ", text or "")
+    patterns = [
+        re.compile(r"(?:验证码|验证码是|验证代码|登录代码|校验码|code|verification code|login code|security code|passcode)[^\d]{0,80}(\d[\d\s-]{2,12}\d)", re.I),
+        re.compile(r"\b(\d{6})\b"),
+        re.compile(r"\b(\d{4,8})\b"),
+    ]
+    for pattern in patterns:
+        match = pattern.search(compact)
+        if not match:
+            continue
+        digits = re.sub(r"\D", "", match.group(1))
+        if 4 <= len(digits) <= 8:
+            return digits
+    return ""
+
+
+def parse_sms_response(raw_text: str, content_type: str | None = None) -> dict[str, Any]:
+    text = raw_text.strip()
+    records: list[dict[str, Any]] = []
+
+    def add_record(message: str, timestamp: Any = None, source: str = "text") -> None:
+        message = str(message or "").strip()
+        if not message:
+            return
+        records.append(
+            {
+                "time": "" if timestamp is None else str(timestamp),
+                "text": message,
+                "code": extract_sms_code(message),
+                "source": source,
+            }
+        )
+
+    def walk(value: Any, source: str = "json") -> None:
+        if isinstance(value, list):
+            for item in value:
+                walk(item, source)
+            return
+        if isinstance(value, dict):
+            message_keys = ("recordText", "text", "content", "message", "msg", "sms", "body", "record_text")
+            time_keys = ("time", "date", "created_at", "createdAt", "receiveTime", "timestamp")
+            message = next((value.get(key) for key in message_keys if value.get(key)), None)
+            timestamp = next((value.get(key) for key in time_keys if value.get(key)), "")
+            if message:
+                add_record(str(message), timestamp, source)
+                return
+            for key in ("data", "records", "list", "items", "result", "rows"):
+                if key in value:
+                    walk(value[key], source)
+            return
+        if isinstance(value, str):
+            add_record(value, None, source)
+
+    try:
+        parsed_json = json.loads(text)
+        walk(parsed_json)
+    except json.JSONDecodeError:
+        for line in text.splitlines():
+            add_record(line, None, "text")
+        if not records and text:
+            add_record(text, None, "text")
+
+    latest_code = next((record["code"] for record in records if record.get("code")), "")
+    return {
+        "raw_text": raw_text,
+        "content_type": content_type or "",
+        "records": records,
+        "latest_code": latest_code,
+        "record_count": len(records),
+        "fetched_at": now_iso(),
+    }
+
+
+def fetch_sms_records(number: dict[str, Any], store: SmsNumberStore) -> dict[str, Any]:
+    url = str(number.get("url", "")).strip()
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ApiError(400, "取码链接必须是 http 或 https URL")
+
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json, text/plain, */*",
+            "User-Agent": "local-mail-manager/1.0",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read()
+            content_type = response.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise ApiError(exc.code, "取码接口返回错误", detail[:500]) from exc
+    except (urllib.error.URLError, TimeoutError, socket.timeout) as exc:
+        raise ApiError(502, "连接取码接口失败", str(exc)) from exc
+
+    text = raw.decode("utf-8", errors="replace")
+    result = parse_sms_response(text, content_type)
+    store.update_fetch(number["phone"], result["latest_code"], result["record_count"])
+    result["phone"] = number["phone"]
+    return result
+
+
 def redeem_refresh_token(account: dict[str, Any]) -> TokenResult:
     errors: list[str] = []
     for scope in TOKEN_SCOPES:
@@ -880,6 +1172,62 @@ class LocalMailHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "time": now_iso()})
             return
 
+        if method == "GET" and path == "/api/sms-numbers":
+            self._send_json({"numbers": self.server.sms_store.list_public()})  # type: ignore[attr-defined]
+            return
+
+        if method == "GET" and path == "/api/sms-numbers/export":
+            delimiter = normalize_delimiter(query.get("delimiter", ["----"])[0])
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            self._send_json(
+                {
+                    "filename": f"sms_numbers_{timestamp}.txt",
+                    "text": self.server.sms_store.export_text(delimiter),  # type: ignore[attr-defined]
+                }
+            )
+            return
+
+        if method == "POST" and path == "/api/sms-numbers/import":
+            payload = self._read_json()
+            delimiter = normalize_delimiter(payload.get("delimiter", "----"))
+            rows = parse_sms_import_text(str(payload.get("text", "")), delimiter)
+            if not rows:
+                raise ApiError(400, "没有可导入的数据")
+            result = self.server.sms_store.upsert_many(rows)  # type: ignore[attr-defined]
+            self._send_json(result)
+            return
+
+        if method == "POST" and path == "/api/sms-numbers/bulk-delete":
+            payload = self._read_json()
+            phones = payload.get("phones", [])
+            if not isinstance(phones, list):
+                raise ApiError(400, "phones 必须是数组")
+            removed = self.server.sms_store.delete_many([str(item) for item in phones])  # type: ignore[attr-defined]
+            self._send_json({"removed": removed})
+            return
+
+        if method == "POST" and path == "/api/sms-numbers/delete-all":
+            removed = self.server.sms_store.clear()  # type: ignore[attr-defined]
+            self._send_json({"removed": removed})
+            return
+
+        sms_match = re.fullmatch(r"/api/sms-numbers/([^/]+)(?:/(.*))?", path)
+        if sms_match:
+            phone = urllib.parse.unquote(sms_match.group(1))
+            action = sms_match.group(2) or ""
+            number = self.server.sms_store.get(phone)  # type: ignore[attr-defined]
+
+            if method == "DELETE" and action == "":
+                self.server.sms_store.delete(phone)  # type: ignore[attr-defined]
+                self._send_json({"ok": True})
+                return
+
+            if method == "GET" and action == "messages":
+                self._send_json(fetch_sms_records(number, self.server.sms_store))  # type: ignore[attr-defined]
+                return
+
+            raise ApiError(404, "API 不存在")
+
         if method == "GET" and path == "/api/accounts":
             self._send_json({"accounts": self.store.list_public()})
             return
@@ -1043,6 +1391,7 @@ class LocalMailServer(ThreadingHTTPServer):
     def __init__(self, server_address: tuple[str, int], handler_class: type[BaseHTTPRequestHandler]) -> None:
         super().__init__(server_address, handler_class)
         self.store = AccountStore(ACCOUNTS_FILE)
+        self.sms_store = SmsNumberStore(SMS_NUMBERS_FILE)
 
 
 def main() -> None:
@@ -1055,6 +1404,7 @@ def main() -> None:
     url = f"http://{args.host}:{server.server_port}"
     print(f"Local Mail Manager running at {url}", flush=True)
     print(f"Account data: {ACCOUNTS_FILE}", flush=True)
+    print(f"SMS data: {SMS_NUMBERS_FILE}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
