@@ -1,0 +1,13 @@
+.git/
+__pycache__/
+*.pyc
+*.log
+*.tmp
+.venv/
+venv/
+data/
+server.out.log
+server.err.log
+.env
+.env.*
+!.env.example

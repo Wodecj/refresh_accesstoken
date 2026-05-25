@@ -8,6 +8,20 @@
 
 ## 运行
 
+Docker 方式：
+
+```powershell
+docker compose up -d --build
+```
+
+打开：
+
+```text
+http://localhost:8766
+```
+
+本地 Python 方式：
+
 ```powershell
 python .\server.py
 ```

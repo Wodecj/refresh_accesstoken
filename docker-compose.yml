@@ -1,0 +1,37 @@
+# =============================================================================
+# Local Mail Manager Docker Compose
+# =============================================================================
+# Quick Start:
+#   1. Open Docker Desktop
+#   2. In this directory: docker compose up -d --build
+#   3. Access: http://localhost:${SERVER_PORT:-8766}
+#
+# Data is stored in ./data for easy backup and migration.
+# =============================================================================
+
+services:
+  refresh-accesstoken:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: refresh-accesstoken:local
+    container_name: refresh-accesstoken
+    restart: unless-stopped
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${SERVER_PORT:-8766}:8765"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=3).read()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
