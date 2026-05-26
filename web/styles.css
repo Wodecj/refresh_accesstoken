@@ -653,14 +653,103 @@ input[type="checkbox"] {
 }
 
 .sms-table {
-  min-width: 1260px;
+  min-width: 1500px;
+  table-layout: fixed;
+}
+
+.sms-table .check-col {
+  width: 48px;
+}
+
+.sms-table .num-col {
+  width: 46px;
+}
+
+.sms-table .actions-col,
+.sms-table td:nth-child(9) {
+  width: 240px;
+}
+
+.sms-table th:nth-child(3),
+.sms-table td:nth-child(3),
+.sms-table th:nth-child(4),
+.sms-table td:nth-child(4),
+.sms-table th:nth-child(5),
+.sms-table td:nth-child(5),
+.sms-table th:nth-child(6),
+.sms-table td:nth-child(6),
+.sms-table th:nth-child(7),
+.sms-table td:nth-child(7),
+.sms-table th:nth-child(8),
+.sms-table td:nth-child(8) {
+  width: 190px;
+}
+
+.sms-table td:nth-child(3),
+.sms-table td:nth-child(4),
+.sms-table td:nth-child(6),
+.sms-table td:nth-child(7),
+.sms-table td:nth-child(8) {
+  max-width: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sms-table td:nth-child(3) .email-cell {
+  min-width: 0;
+  width: 100%;
+}
+
+.sms-table td:nth-child(3) .email-cell > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sms-table th:nth-child(5),
+.sms-table td:nth-child(5) {
+  text-align: center;
 }
 
 .sms-url-cell {
   display: inline-flex;
-  max-width: 300px;
+  width: 100%;
+  max-width: 100%;
   align-items: center;
   gap: 10px;
+}
+
+.sms-url-cell .secret-chip {
+  min-width: 0;
+  flex: 1;
+}
+
+.usage-pill {
+  display: inline-flex;
+  min-height: 28px;
+  min-width: 48px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-weight: 800;
+  padding: 0 10px;
+}
+
+.usage-pill.ok {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.usage-pill.warn {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.usage-pill.full {
+  background: var(--red-soft);
+  color: var(--red);
 }
 
 .sms-row-actions {

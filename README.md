@@ -40,6 +40,7 @@ http://127.0.0.1:8765
 - 顶部可以在“邮箱管理”和“Codex接码”之间切换。
 - Codex 接码数据保存在 `data/sms_numbers.json`，导入格式为 `手机号----取码链接`。
 - Codex 接码会通过本地后端请求取码链接，解析短信记录并识别 4-8 位验证码。
+- Codex 接码列表的“接码次数”按唯一验证码计数，显示当前手机号已绑定账号数量进度，满额为 3 次。
 - 当前实现使用 Microsoft OAuth refresh token 换取 IMAP access token，然后连接 `outlook.office365.com:993` 读取 `INBOX`。
 - “收件箱/垃圾箱”会进入邮件列表页；“垃圾箱”按钮默认读取 Outlook 的 `Junk Email` 文件夹。
 - 邮件详情会自动识别 4-8 位验证码并提供复制按钮。

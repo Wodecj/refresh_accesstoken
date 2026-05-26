@@ -371,6 +371,10 @@ function actionButton(text, className, onClick) {
   return button;
 }
 
+function tableColumnCount(tbody, fallback) {
+  return tbody?.closest("table")?.tHead?.rows?.[0]?.cells?.length || fallback;
+}
+
 function renderAccounts() {
   const { rows, visible, totalPages, start } = currentPageData();
   els.accountRows.replaceChildren();
@@ -379,7 +383,7 @@ function renderAccounts() {
     const tr = document.createElement("tr");
     tr.className = "empty-row";
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = tableColumnCount(els.accountRows, 8);
     td.textContent = state.accounts.length ? "没有匹配的邮箱账号。" : "还没有导入邮箱账号。";
     tr.append(td);
     els.accountRows.append(tr);
@@ -479,7 +483,7 @@ function renderSmsNumbers() {
     const tr = document.createElement("tr");
     tr.className = "empty-row";
     const td = document.createElement("td");
-    td.colSpan = 8;
+    td.colSpan = 9;
     td.textContent = state.smsNumbers.length ? "没有匹配的接码手机号。" : "还没有导入接码手机号。";
     tr.append(td);
     els.smsRows.append(tr);
@@ -514,6 +518,10 @@ function renderSmsNumbers() {
       phoneWrap.append(phoneText, copyButton(item.phone, "手机号"));
       phoneTd.append(phoneWrap);
 
+      const usageTd = document.createElement("td");
+      usageTd.id = `sms-usage-${smsDomKey(item.phone)}`;
+      renderSmsUsageCell(usageTd, item);
+
       const urlTd = document.createElement("td");
       const urlWrap = document.createElement("span");
       urlWrap.className = "sms-url-cell";
@@ -545,7 +553,7 @@ function renderSmsNumbers() {
       );
       actionsTd.append(actions);
 
-      tr.append(checkTd, numTd, phoneTd, urlTd, noteTd, codeTd, fetchedTd, actionsTd);
+      tr.append(checkTd, numTd, phoneTd, urlTd, usageTd, noteTd, codeTd, fetchedTd, actionsTd);
       els.smsRows.append(tr);
     });
   }
@@ -587,7 +595,26 @@ function renderSmsCodeCell(cell, item) {
   cell.append(empty);
 }
 
+function renderSmsUsageCell(cell, item) {
+  cell.replaceChildren();
+  const count = Number(item.code_count || 0);
+  const limit = Number(item.bind_limit || 3);
+  const pill = document.createElement("span");
+  pill.className = "usage-pill";
+  if (count >= limit) {
+    pill.classList.add("full");
+  } else if (count >= limit - 1) {
+    pill.classList.add("warn");
+  } else {
+    pill.classList.add("ok");
+  }
+  pill.textContent = `${count}/${limit}`;
+  cell.append(pill);
+}
+
 function updateSmsRow(item) {
+  const usageCell = document.querySelector(`#sms-usage-${smsDomKey(item.phone)}`);
+  if (usageCell) renderSmsUsageCell(usageCell, item);
   const codeCell = document.querySelector(`#sms-code-${smsDomKey(item.phone)}`);
   if (codeCell) renderSmsCodeCell(codeCell, item);
   const fetchedCell = document.querySelector(`#sms-fetched-${smsDomKey(item.phone)}`);
@@ -733,6 +760,9 @@ async function refreshSms(phone, openDetail = false) {
     const payload = await api(`/api/sms-numbers/${encodeURIComponent(phone)}/messages`);
     item.last_code = payload.latest_code || "";
     item.last_record_count = payload.record_count;
+    item.code_count = payload.code_count ?? item.code_count ?? 0;
+    item.bind_limit = payload.bind_limit ?? item.bind_limit ?? 3;
+    item.is_full = item.code_count >= item.bind_limit;
     item.last_fetched_at = payload.fetched_at;
     item.loading = false;
     updateSmsRow(item);

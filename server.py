@@ -576,6 +576,7 @@ def parse_import_text(text: str, delimiter: str = "----") -> list[dict[str, str]
 
 class SmsNumberStore:
     default_note = "美区手机号接码-实卡接码-有效期10天"
+    bind_limit = 3
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -641,6 +642,8 @@ class SmsNumberStore:
                 existing["updated_at"] = stamp
                 updated += 1
             else:
+                number["seen_codes"] = []
+                number["code_count"] = 0
                 number["created_at"] = stamp
                 number["updated_at"] = stamp
                 numbers.append(number)
@@ -679,17 +682,27 @@ class SmsNumberStore:
             self._write(data)
         return count
 
-    def update_fetch(self, phone: str, latest_code: str, record_count: int) -> None:
+    def update_fetch(self, phone: str, latest_code: str, record_count: int, codes: list[str]) -> int:
         data = self._read()
         normalized = self._normalize_phone(phone)
         for item in data["numbers"]:
             if item.get("phone") == normalized:
-                item["last_code"] = latest_code
+                seen_codes = [str(code) for code in item.get("seen_codes", []) if code]
+                baseline_count = self._safe_int(item.get("baseline_code_count"), 0)
+                previous_count = self._safe_int(item.get("code_count"), baseline_count + len(seen_codes))
+                for code in codes:
+                    if code and code not in seen_codes:
+                        seen_codes.append(code)
+                item["seen_codes"] = seen_codes[-100:]
+                item["code_count"] = max(previous_count, baseline_count + len(seen_codes), len(seen_codes))
+                if latest_code:
+                    item["last_code"] = latest_code
                 item["last_record_count"] = record_count
                 item["last_fetched_at"] = now_iso()
                 item["updated_at"] = now_iso()
                 self._write(data)
-                return
+                return int(item["code_count"])
+        return 0
 
     def _normalize_number(self, row: dict[str, str]) -> dict[str, str]:
         phone = self._normalize_phone(row.get("phone", ""))
@@ -711,12 +724,25 @@ class SmsNumberStore:
             phone = f"+{phone}"
         return phone
 
+    def _safe_int(self, value: Any, default: int = 0) -> int:
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return default
+
     def _public(self, item: dict[str, Any]) -> dict[str, Any]:
+        seen_codes = item.get("seen_codes", [])
+        seen_count = len(seen_codes) if isinstance(seen_codes, list) else 0
+        baseline_count = self._safe_int(item.get("baseline_code_count"), 0)
+        code_count = max(self._safe_int(item.get("code_count"), 0), baseline_count + seen_count, seen_count)
         return {
             "phone": item.get("phone", ""),
             "url": item.get("url", ""),
             "url_masked": mask_url(item.get("url", "")),
             "note": item.get("note") or self.default_note,
+            "code_count": code_count,
+            "bind_limit": self.bind_limit,
+            "is_full": code_count >= self.bind_limit,
             "created_at": item.get("created_at"),
             "updated_at": item.get("updated_at"),
             "last_code": item.get("last_code", ""),
@@ -802,12 +828,18 @@ def parse_sms_response(raw_text: str, content_type: str | None = None) -> dict[s
         if not records and text:
             add_record(text, None, "text")
 
-    latest_code = next((record["code"] for record in records if record.get("code")), "")
+    unique_codes: list[str] = []
+    for record in records:
+        code = record.get("code")
+        if code and code not in unique_codes:
+            unique_codes.append(code)
+    latest_code = unique_codes[0] if unique_codes else ""
     return {
         "raw_text": raw_text,
         "content_type": content_type or "",
         "records": records,
         "latest_code": latest_code,
+        "unique_codes": unique_codes,
         "record_count": len(records),
         "fetched_at": now_iso(),
     }
@@ -839,7 +871,8 @@ def fetch_sms_records(number: dict[str, Any], store: SmsNumberStore) -> dict[str
 
     text = raw.decode("utf-8", errors="replace")
     result = parse_sms_response(text, content_type)
-    store.update_fetch(number["phone"], result["latest_code"], result["record_count"])
+    result["code_count"] = store.update_fetch(number["phone"], result["latest_code"], result["record_count"], result["unique_codes"])
+    result["bind_limit"] = store.bind_limit
     result["phone"] = number["phone"]
     return result
 
