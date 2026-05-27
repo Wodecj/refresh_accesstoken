@@ -7,6 +7,8 @@ const state = {
   pageSize: 10,
   smsPage: 1,
   smsPageSize: 10,
+  accountSort: "created_desc",
+  smsSort: "created_desc",
   fileText: "",
   fileName: "",
   smsFileText: "",
@@ -32,6 +34,7 @@ const els = {
   showSmsTabFromSms: document.querySelector("#showSmsTabFromSms"),
   delimiterInput: document.querySelector("#delimiterInput"),
   accountSearch: document.querySelector("#accountSearch"),
+  accountSortSelect: document.querySelector("#accountSortSelect"),
   chooseFileBtn: document.querySelector("#chooseFileBtn"),
   importBtn: document.querySelector("#importBtn"),
   exportBtn: document.querySelector("#exportBtn"),
@@ -54,6 +57,7 @@ const els = {
   jumpPageInput: document.querySelector("#jumpPageInput"),
   smsDelimiterInput: document.querySelector("#smsDelimiterInput"),
   smsSearch: document.querySelector("#smsSearch"),
+  smsSortSelect: document.querySelector("#smsSortSelect"),
   smsChooseFileBtn: document.querySelector("#smsChooseFileBtn"),
   smsImportBtn: document.querySelector("#smsImportBtn"),
   smsExportBtn: document.querySelector("#smsExportBtn"),
@@ -198,29 +202,91 @@ function smsDelimiter() {
   return els.smsDelimiterInput.value || "----";
 }
 
+function compareAccountEmail(a, b) {
+  return (a.email || "").toLowerCase().localeCompare((b.email || "").toLowerCase());
+}
+
+function accountCreatedTime(account) {
+  const time = Date.parse(account.created_at || "");
+  return Number.isFinite(time) ? time : null;
+}
+
+function compareAccountCreatedAt(a, b, direction) {
+  const aTime = accountCreatedTime(a);
+  const bTime = accountCreatedTime(b);
+  if (aTime === null && bTime === null) return compareAccountEmail(a, b);
+  if (aTime === null) return 1;
+  if (bTime === null) return -1;
+  return (aTime - bTime) * direction || compareAccountEmail(a, b);
+}
+
+function sortAccounts(accounts) {
+  const rows = [...accounts];
+  if (state.accountSort === "created_asc") {
+    return rows.sort((a, b) => compareAccountCreatedAt(a, b, 1));
+  }
+  if (state.accountSort === "created_desc") {
+    return rows.sort((a, b) => compareAccountCreatedAt(a, b, -1));
+  }
+  return rows.sort(compareAccountEmail);
+}
+
+function compareSmsPhone(a, b) {
+  return (a.phone || "").localeCompare(b.phone || "");
+}
+
+function smsCreatedTime(item) {
+  const time = Date.parse(item.created_at || "");
+  return Number.isFinite(time) ? time : null;
+}
+
+function compareSmsCreatedAt(a, b, direction) {
+  const aTime = smsCreatedTime(a);
+  const bTime = smsCreatedTime(b);
+  if (aTime === null && bTime === null) return compareSmsPhone(a, b);
+  if (aTime === null) return 1;
+  if (bTime === null) return -1;
+  return (aTime - bTime) * direction || compareSmsPhone(a, b);
+}
+
+function sortSmsNumbers(numbers) {
+  const rows = [...numbers];
+  if (state.smsSort === "created_asc") {
+    return rows.sort((a, b) => compareSmsCreatedAt(a, b, 1));
+  }
+  if (state.smsSort === "created_desc") {
+    return rows.sort((a, b) => compareSmsCreatedAt(a, b, -1));
+  }
+  return rows.sort(compareSmsPhone);
+}
+
 function filteredAccounts() {
   const keyword = els.accountSearch.value.trim().toLowerCase();
-  if (!keyword) return state.accounts;
-  return state.accounts.filter((account) => {
-    return (
-      account.email.toLowerCase().includes(keyword) ||
-      account.client_id.toLowerCase().includes(keyword) ||
-      account.refresh_token.toLowerCase().includes(keyword)
-    );
-  });
+  const rows = keyword
+    ? state.accounts.filter((account) => {
+        return (
+          account.email.toLowerCase().includes(keyword) ||
+          account.client_id.toLowerCase().includes(keyword) ||
+          account.refresh_token.toLowerCase().includes(keyword)
+        );
+      })
+    : state.accounts;
+  return sortAccounts(rows);
 }
 
 function filteredSmsNumbers() {
   const keyword = els.smsSearch.value.trim().toLowerCase();
-  if (!keyword) return state.smsNumbers;
-  return state.smsNumbers.filter((item) => {
-    return (
-      item.phone.toLowerCase().includes(keyword) ||
-      item.url.toLowerCase().includes(keyword) ||
-      (item.note || "").toLowerCase().includes(keyword) ||
-      (item.last_code || "").toLowerCase().includes(keyword)
-    );
-  });
+  const rows = keyword
+    ? state.smsNumbers.filter((item) => {
+        return (
+          item.phone.toLowerCase().includes(keyword) ||
+          item.url.toLowerCase().includes(keyword) ||
+          (item.note || "").toLowerCase().includes(keyword) ||
+          (item.last_code || "").toLowerCase().includes(keyword)
+        );
+      })
+    : state.smsNumbers;
+  return sortSmsNumbers(rows);
 }
 
 function currentPageData() {
@@ -1345,6 +1411,11 @@ els.accountSearch.addEventListener("input", () => {
   state.page = 1;
   renderAccounts();
 });
+els.accountSortSelect.addEventListener("change", () => {
+  state.accountSort = els.accountSortSelect.value;
+  state.page = 1;
+  renderAccounts();
+});
 els.pageSizeSelect.addEventListener("change", () => {
   state.pageSize = Number(els.pageSizeSelect.value);
   state.page = 1;
@@ -1382,6 +1453,11 @@ els.smsDeleteAllBtn.addEventListener("click", deleteAllSmsNumbers);
 els.smsPasteImportBtn.addEventListener("click", openSmsPasteModal);
 els.reloadSmsBtn.addEventListener("click", loadSmsNumbers);
 els.smsSearch.addEventListener("input", () => {
+  state.smsPage = 1;
+  renderSmsNumbers();
+});
+els.smsSortSelect.addEventListener("change", () => {
+  state.smsSort = els.smsSortSelect.value;
   state.smsPage = 1;
   renderSmsNumbers();
 });

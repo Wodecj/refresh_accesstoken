@@ -48,6 +48,14 @@
             <span>搜索邮箱</span>
             <input id="accountSearch" type="search" placeholder="输入邮箱地址搜索" autocomplete="off" />
           </label>
+          <label class="field">
+            <span>排序方式</span>
+            <select id="accountSortSelect">
+              <option value="email">字典序排序</option>
+              <option value="created_asc">添加时间正序</option>
+              <option value="created_desc" selected>添加时间倒序</option>
+            </select>
+          </label>
           <div class="action-bar">
             <button id="chooseFileBtn" class="btn" type="button"><span>▰</span>选择文件</button>
             <button id="importBtn" class="btn primary" type="button"><span>↑</span>导入邮箱</button>
@@ -151,6 +159,14 @@
           <label class="field">
             <span>搜索手机号</span>
             <input id="smsSearch" type="search" placeholder="输入手机号搜索" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>排序方式</span>
+            <select id="smsSortSelect">
+              <option value="phone">手机号排序</option>
+              <option value="created_asc">添加时间正序</option>
+              <option value="created_desc" selected>添加时间倒序</option>
+            </select>
           </label>
           <div class="action-bar">
             <button id="smsChooseFileBtn" class="btn" type="button"><span>▰</span>选择文件</button>
