@@ -753,7 +753,14 @@ input[type="checkbox"] {
 .binding-cell {
   display: grid;
   min-width: 0;
-  gap: 6px;
+  gap: 8px;
+}
+
+.binding-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
 }
 
 .binding-count {
@@ -761,32 +768,21 @@ input[type="checkbox"] {
   font-weight: 800;
 }
 
-.binding-preview {
-  display: flex;
+.binding-list-compact {
+  display: grid;
   min-width: 0;
-  align-items: center;
-  gap: 5px;
-  overflow: hidden;
+  gap: 4px;
 }
 
-.binding-chip,
-.binding-more {
-  display: inline-flex;
-  min-height: 24px;
-  align-items: center;
-  border-radius: 999px;
-  background: #eef2ff;
-  color: #4562df;
-  font-size: 12px;
-  font-weight: 800;
-  padding: 0 8px;
-}
-
-.binding-chip {
-  max-width: 82px;
+.binding-account-line {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #1f2f4d;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
 }
 
 .binding-manage-btn {

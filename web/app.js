@@ -661,26 +661,23 @@ function renderSmsBoundAccountsCell(cell, item) {
   const wrap = document.createElement("div");
   wrap.className = "binding-cell";
 
+  const head = document.createElement("div");
+  head.className = "binding-head";
   const count = document.createElement("span");
   count.className = "binding-count";
   count.textContent = `${accounts.length}/${limit}`;
-  wrap.append(count);
+  head.append(count, actionButton("管理", "btn primary binding-manage-btn", () => openSmsBindingModal(item.phone)));
+  wrap.append(head);
 
-  const preview = document.createElement("span");
-  preview.className = "binding-preview";
+  const preview = document.createElement("div");
+  preview.className = "binding-list-compact";
   if (accounts.length) {
-    for (const account of accounts.slice(0, 2)) {
-      const chip = document.createElement("span");
-      chip.className = "binding-chip";
-      chip.title = account;
-      chip.textContent = account;
-      preview.append(chip);
-    }
-    if (accounts.length > 2) {
-      const more = document.createElement("span");
-      more.className = "binding-more";
-      more.textContent = `+${accounts.length - 2}`;
-      preview.append(more);
+    for (const account of accounts) {
+      const accountLine = document.createElement("span");
+      accountLine.className = "binding-account-line";
+      accountLine.title = account;
+      accountLine.textContent = account;
+      preview.append(accountLine);
     }
   } else {
     const empty = document.createElement("span");
@@ -689,8 +686,6 @@ function renderSmsBoundAccountsCell(cell, item) {
     preview.append(empty);
   }
   wrap.append(preview);
-
-  wrap.append(actionButton("管理", "btn primary binding-manage-btn", () => openSmsBindingModal(item.phone)));
   cell.append(wrap);
 }
 
