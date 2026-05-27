@@ -710,6 +710,37 @@ class SmsNumberStore:
                 return int(item["code_count"])
         return 0
 
+    def add_bound_account(self, phone: str, account_name: str) -> dict[str, Any]:
+        normalized = self._normalize_phone(phone)
+        account = self._normalize_bound_account(account_name)
+        data = self._read()
+        for item in data["numbers"]:
+            if item.get("phone") == normalized:
+                accounts = self._bound_accounts(item)
+                if account in accounts:
+                    return self._public(item)
+                if len(accounts) >= self.bind_limit:
+                    raise ApiError(400, f"每个手机号最多绑定 {self.bind_limit} 个账号")
+                accounts.append(account)
+                item["bound_accounts"] = accounts
+                item["updated_at"] = now_iso()
+                self._write(data)
+                return self._public(item)
+        raise ApiError(404, "手机号不存在")
+
+    def delete_bound_account(self, phone: str, account_name: str) -> dict[str, Any]:
+        normalized = self._normalize_phone(phone)
+        account = self._normalize_bound_account(account_name)
+        data = self._read()
+        for item in data["numbers"]:
+            if item.get("phone") == normalized:
+                accounts = [value for value in self._bound_accounts(item) if value != account]
+                item["bound_accounts"] = accounts
+                item["updated_at"] = now_iso()
+                self._write(data)
+                return self._public(item)
+        raise ApiError(404, "手机号不存在")
+
     def _normalize_number(self, row: dict[str, str]) -> dict[str, str]:
         phone = self._normalize_phone(row.get("phone", ""))
         url = (row.get("url") or "").strip()
@@ -730,6 +761,25 @@ class SmsNumberStore:
             phone = f"+{phone}"
         return phone
 
+    def _normalize_bound_account(self, value: str) -> str:
+        account = str(value or "").strip()
+        if not account:
+            raise ApiError(400, "已绑账号不能为空")
+        if len(account) > 200:
+            raise ApiError(400, "已绑账号太长")
+        return account
+
+    def _bound_accounts(self, item: dict[str, Any]) -> list[str]:
+        raw_accounts = item.get("bound_accounts", [])
+        if not isinstance(raw_accounts, list):
+            return []
+        accounts: list[str] = []
+        for value in raw_accounts:
+            account = str(value or "").strip()
+            if account and account not in accounts:
+                accounts.append(account)
+        return accounts
+
     def _safe_int(self, value: Any, default: int = 0) -> int:
         try:
             return max(0, int(value))
@@ -741,11 +791,14 @@ class SmsNumberStore:
         seen_count = len(seen_codes) if isinstance(seen_codes, list) else 0
         baseline_count = self._safe_int(item.get("baseline_code_count"), 0)
         code_count = max(self._safe_int(item.get("code_count"), 0), baseline_count + seen_count, seen_count)
+        bound_accounts = self._bound_accounts(item)
         return {
             "phone": item.get("phone", ""),
             "url": item.get("url", ""),
             "url_masked": mask_url(item.get("url", "")),
             "note": item.get("note") or self.default_note,
+            "bound_accounts": bound_accounts,
+            "bound_account_count": len(bound_accounts),
             "code_count": code_count,
             "bind_limit": self.bind_limit,
             "is_full": code_count >= self.bind_limit,
@@ -1273,6 +1326,20 @@ class LocalMailHandler(BaseHTTPRequestHandler):
 
             if method == "GET" and action == "messages":
                 self._send_json(fetch_sms_records(number, self.server.sms_store))  # type: ignore[attr-defined]
+                return
+
+            if method == "POST" and action == "bound-accounts":
+                payload = self._read_json()
+                account_name = payload.get("account", "")
+                item = self.server.sms_store.add_bound_account(phone, str(account_name))  # type: ignore[attr-defined]
+                self._send_json({"number": item})
+                return
+
+            if method == "POST" and action == "bound-accounts/delete":
+                payload = self._read_json()
+                account_name = payload.get("account", "")
+                item = self.server.sms_store.delete_bound_account(phone, str(account_name))  # type: ignore[attr-defined]
+                self._send_json({"number": item})
                 return
 
             raise ApiError(404, "API 不存在")

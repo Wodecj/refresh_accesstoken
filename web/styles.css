@@ -750,6 +750,52 @@ input[type="checkbox"] {
   min-width: 210px;
 }
 
+.binding-cell {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.binding-count {
+  color: var(--blue);
+  font-weight: 800;
+}
+
+.binding-preview {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.binding-chip,
+.binding-more {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #4562df;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 0 8px;
+}
+
+.binding-chip {
+  max-width: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.binding-manage-btn {
+  width: fit-content;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .code-wrap {
   display: inline-flex;
   align-items: center;
@@ -844,6 +890,57 @@ input[type="checkbox"] {
 
 .sms-detail-panel {
   width: min(920px, calc(100vw - 32px));
+}
+
+.sms-binding-panel {
+  width: min(720px, calc(100vw - 32px));
+}
+
+.sms-binding-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 18px 20px 0;
+}
+
+.sms-binding-list {
+  display: grid;
+  gap: 10px;
+  padding: 18px 20px 20px;
+}
+
+.binding-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcff;
+  padding: 10px 12px;
+}
+
+.binding-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #111827;
+  font-weight: 700;
+}
+
+.binding-row .btn {
+  min-height: 32px;
+  padding: 0 12px;
+}
+
+.binding-empty {
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--muted);
+  padding: 18px;
+  text-align: center;
 }
 
 .floating-close {

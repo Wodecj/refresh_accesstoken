@@ -192,7 +192,7 @@
                 <th>手机号</th>
                 <th>取码链接</th>
                 <th>接码次数</th>
-                <th>说明</th>
+                <th>已绑账号</th>
                 <th>最近验证码</th>
                 <th>最近刷新</th>
                 <th class="actions-col">操作</th>
@@ -348,6 +348,23 @@
         </div>
         <div id="smsRecordList" class="sms-record-list"></div>
         <pre id="smsRawText" class="body-box sms-raw-box"></pre>
+      </div>
+    </div>
+
+    <div id="smsBindingModal" class="modal" hidden>
+      <div class="modal-panel sms-binding-panel">
+        <div class="modal-head">
+          <div>
+            <h2 id="smsBindingTitle">已绑账号</h2>
+            <p id="smsBindingMeta">-</p>
+          </div>
+          <button id="closeSmsBindingBtn" class="icon-button" type="button">×</button>
+        </div>
+        <div class="sms-binding-form">
+          <input id="smsBindingInput" type="text" placeholder="输入已绑定账号邮箱" autocomplete="off" />
+          <button id="addSmsBindingBtn" class="btn primary" type="button">添加</button>
+        </div>
+        <div id="smsBindingList" class="sms-binding-list"></div>
       </div>
     </div>
 

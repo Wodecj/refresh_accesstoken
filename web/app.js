@@ -24,6 +24,7 @@ const state = {
   mailPageSize: 10,
   codeGeneration: 0,
   activeCode: "",
+  activeSmsBindingPhone: "",
 };
 
 const els = {
@@ -99,6 +100,13 @@ const els = {
   copySmsCodeBtn: document.querySelector("#copySmsCodeBtn"),
   smsRecordList: document.querySelector("#smsRecordList"),
   smsRawText: document.querySelector("#smsRawText"),
+  smsBindingModal: document.querySelector("#smsBindingModal"),
+  smsBindingTitle: document.querySelector("#smsBindingTitle"),
+  smsBindingMeta: document.querySelector("#smsBindingMeta"),
+  smsBindingInput: document.querySelector("#smsBindingInput"),
+  addSmsBindingBtn: document.querySelector("#addSmsBindingBtn"),
+  closeSmsBindingBtn: document.querySelector("#closeSmsBindingBtn"),
+  smsBindingList: document.querySelector("#smsBindingList"),
   backToAccountsBtn: document.querySelector("#backToAccountsBtn"),
   refreshMailBtn: document.querySelector("#refreshMailBtn"),
   currentMailboxText: document.querySelector("#currentMailboxText"),
@@ -283,7 +291,7 @@ function filteredSmsNumbers() {
         return (
           item.phone.toLowerCase().includes(keyword) ||
           item.url.toLowerCase().includes(keyword) ||
-          (item.note || "").toLowerCase().includes(keyword) ||
+          (item.bound_accounts || []).some((account) => String(account).toLowerCase().includes(keyword)) ||
           (item.last_code || "").toLowerCase().includes(keyword)
         );
       })
@@ -600,8 +608,9 @@ function renderSmsNumbers() {
       urlWrap.append(urlText, copyButton(item.url, "取码链接"));
       urlTd.append(urlWrap);
 
-      const noteTd = document.createElement("td");
-      noteTd.textContent = item.note || "-";
+      const bindingTd = document.createElement("td");
+      bindingTd.id = `sms-binding-${smsDomKey(item.phone)}`;
+      renderSmsBoundAccountsCell(bindingTd, item);
 
       const codeTd = document.createElement("td");
       codeTd.id = `sms-code-${smsDomKey(item.phone)}`;
@@ -621,7 +630,7 @@ function renderSmsNumbers() {
       );
       actionsTd.append(actions);
 
-      tr.append(checkTd, numTd, phoneTd, urlTd, usageTd, noteTd, codeTd, fetchedTd, actionsTd);
+      tr.append(checkTd, numTd, phoneTd, urlTd, usageTd, bindingTd, codeTd, fetchedTd, actionsTd);
       els.smsRows.append(tr);
     });
   }
@@ -643,6 +652,46 @@ function renderSmsNumbers() {
 
 function smsDomKey(value) {
   return String(value).replace(/[^a-zA-Z0-9_-]/g, "_");
+}
+
+function renderSmsBoundAccountsCell(cell, item) {
+  cell.replaceChildren();
+  const accounts = Array.isArray(item.bound_accounts) ? item.bound_accounts : [];
+  const limit = Number(item.bind_limit || 3);
+  const wrap = document.createElement("div");
+  wrap.className = "binding-cell";
+
+  const count = document.createElement("span");
+  count.className = "binding-count";
+  count.textContent = `${accounts.length}/${limit}`;
+  wrap.append(count);
+
+  const preview = document.createElement("span");
+  preview.className = "binding-preview";
+  if (accounts.length) {
+    for (const account of accounts.slice(0, 2)) {
+      const chip = document.createElement("span");
+      chip.className = "binding-chip";
+      chip.title = account;
+      chip.textContent = account;
+      preview.append(chip);
+    }
+    if (accounts.length > 2) {
+      const more = document.createElement("span");
+      more.className = "binding-more";
+      more.textContent = `+${accounts.length - 2}`;
+      preview.append(more);
+    }
+  } else {
+    const empty = document.createElement("span");
+    empty.className = "code-empty";
+    empty.textContent = "未绑定";
+    preview.append(empty);
+  }
+  wrap.append(preview);
+
+  wrap.append(actionButton("管理", "btn primary binding-manage-btn", () => openSmsBindingModal(item.phone)));
+  cell.append(wrap);
 }
 
 function renderSmsCodeCell(cell, item) {
@@ -689,6 +738,8 @@ function renderSmsUsageCell(cell, item) {
 function updateSmsRow(item) {
   const usageCell = document.querySelector(`#sms-usage-${smsDomKey(item.phone)}`);
   if (usageCell) renderSmsUsageCell(usageCell, item);
+  const bindingCell = document.querySelector(`#sms-binding-${smsDomKey(item.phone)}`);
+  if (bindingCell) renderSmsBoundAccountsCell(bindingCell, item);
   const codeCell = document.querySelector(`#sms-code-${smsDomKey(item.phone)}`);
   if (codeCell) renderSmsCodeCell(codeCell, item);
   const fetchedCell = document.querySelector(`#sms-fetched-${smsDomKey(item.phone)}`);
@@ -912,6 +963,113 @@ function closeSmsDetailModal() {
   els.smsRawText.textContent = "";
 }
 
+function currentSmsBindingItem() {
+  return state.smsNumbers.find((item) => item.phone === state.activeSmsBindingPhone);
+}
+
+function applySmsNumberUpdate(number) {
+  const index = state.smsNumbers.findIndex((item) => item.phone === number.phone);
+  if (index === -1) return;
+  state.smsNumbers[index] = { ...state.smsNumbers[index], ...number };
+  updateSmsRow(state.smsNumbers[index]);
+}
+
+function openSmsBindingModal(phone) {
+  state.activeSmsBindingPhone = phone;
+  renderSmsBindingModal();
+  els.smsBindingModal.hidden = false;
+  window.setTimeout(() => els.smsBindingInput.focus(), 0);
+}
+
+function closeSmsBindingModal() {
+  els.smsBindingModal.hidden = true;
+  state.activeSmsBindingPhone = "";
+  els.smsBindingInput.value = "";
+  els.smsBindingList.replaceChildren();
+}
+
+function renderSmsBindingModal() {
+  const item = currentSmsBindingItem();
+  els.smsBindingList.replaceChildren();
+  if (!item) {
+    els.smsBindingTitle.textContent = "已绑账号";
+    els.smsBindingMeta.textContent = "-";
+    els.smsBindingInput.disabled = true;
+    els.addSmsBindingBtn.disabled = true;
+    return;
+  }
+
+  const accounts = Array.isArray(item.bound_accounts) ? item.bound_accounts : [];
+  const limit = Number(item.bind_limit || 3);
+  els.smsBindingTitle.textContent = `${item.phone} 已绑账号`;
+  els.smsBindingMeta.textContent = `已绑定 ${accounts.length}/${limit} 个账号`;
+  els.smsBindingInput.disabled = accounts.length >= limit;
+  els.addSmsBindingBtn.disabled = accounts.length >= limit;
+
+  if (!accounts.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state binding-empty";
+    empty.textContent = "还没有记录已绑定账号。";
+    els.smsBindingList.append(empty);
+    return;
+  }
+
+  for (const account of accounts) {
+    const row = document.createElement("div");
+    row.className = "binding-row";
+    const name = document.createElement("span");
+    name.textContent = account;
+    name.title = account;
+    row.append(name, actionButton("删除", "btn danger", () => deleteSmsBoundAccount(account)));
+    els.smsBindingList.append(row);
+  }
+}
+
+async function addSmsBoundAccount() {
+  const item = currentSmsBindingItem();
+  if (!item) return;
+  const account = els.smsBindingInput.value.trim();
+  if (!account) {
+    showToast("请输入已绑定账号。", "error");
+    return;
+  }
+
+  try {
+    setBusy(true);
+    const payload = await api(`/api/sms-numbers/${encodeURIComponent(item.phone)}/bound-accounts`, {
+      method: "POST",
+      body: JSON.stringify({ account }),
+    });
+    if (payload.number) applySmsNumberUpdate(payload.number);
+    els.smsBindingInput.value = "";
+    renderSmsBindingModal();
+    showToast("已绑账号已添加。");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function deleteSmsBoundAccount(account) {
+  const item = currentSmsBindingItem();
+  if (!item) return;
+  try {
+    setBusy(true);
+    const payload = await api(`/api/sms-numbers/${encodeURIComponent(item.phone)}/bound-accounts/delete`, {
+      method: "POST",
+      body: JSON.stringify({ account }),
+    });
+    if (payload.number) applySmsNumberUpdate(payload.number);
+    renderSmsBindingModal();
+    showToast("已绑账号已删除。");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
 function showSmsView() {
   els.accountView.classList.add("view-hidden");
   els.mailView.classList.add("view-hidden");
@@ -927,6 +1085,7 @@ function showAccountModule() {
   els.mailView.classList.add("view-hidden");
   els.accountView.classList.remove("view-hidden");
   closeSmsDetailModal();
+  closeSmsBindingModal();
   setActiveModule("account");
   window.scrollTo({ top: 0, behavior: "instant" });
 }
@@ -1081,6 +1240,8 @@ function showAccountView() {
   state.messages = [];
   state.mailPage = 1;
   closeMessageModal();
+  closeSmsDetailModal();
+  closeSmsBindingModal();
   setActiveModule("account");
   window.scrollTo({ top: 0, behavior: "instant" });
   syncActionState();
@@ -1095,6 +1256,8 @@ function openMailbox(email, mailbox, label) {
   els.accountView.classList.add("view-hidden");
   els.smsView.classList.add("view-hidden");
   els.mailView.classList.remove("view-hidden");
+  closeSmsDetailModal();
+  closeSmsBindingModal();
   renderMailRows();
   syncMailboxHeader();
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -1525,6 +1688,14 @@ els.copySmsCodeBtn.addEventListener("click", () => copyText(els.smsLatestCode.te
 els.smsDetailModal.addEventListener("click", (event) => {
   if (event.target === els.smsDetailModal) closeSmsDetailModal();
 });
+els.closeSmsBindingBtn.addEventListener("click", closeSmsBindingModal);
+els.addSmsBindingBtn.addEventListener("click", addSmsBoundAccount);
+els.smsBindingInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") addSmsBoundAccount();
+});
+els.smsBindingModal.addEventListener("click", (event) => {
+  if (event.target === els.smsBindingModal) closeSmsBindingModal();
+});
 
 els.backToAccountsBtn.addEventListener("click", showAccountView);
 els.refreshMailBtn.addEventListener("click", loadMailbox);
@@ -1581,6 +1752,7 @@ window.addEventListener("keydown", (event) => {
   if (!els.pasteModal.hidden) closePasteModal();
   if (!els.smsPasteModal.hidden) closeSmsPasteModal();
   if (!els.smsDetailModal.hidden) closeSmsDetailModal();
+  if (!els.smsBindingModal.hidden) closeSmsBindingModal();
   if (!els.messageModal.hidden) closeMessageModal();
 });
 
