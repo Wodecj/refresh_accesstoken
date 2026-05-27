@@ -400,9 +400,12 @@ class AccountStore:
         accounts = sorted(data["accounts"], key=lambda item: item.get("email", "").lower())
         return [self._public(item) for item in accounts]
 
-    def export_text(self, delimiter: str) -> str:
+    def export_text(self, delimiter: str, email_addresses: list[str] | None = None) -> str:
         data = self._read()
         accounts = sorted(data["accounts"], key=lambda item: item.get("email", "").lower())
+        if email_addresses is not None:
+            selected = {item.strip().lower() for item in email_addresses if item.strip()}
+            accounts = [item for item in accounts if item.get("email", "").lower() in selected]
         lines = []
         for account in accounts:
             lines.append(
@@ -1265,13 +1268,23 @@ class LocalMailHandler(BaseHTTPRequestHandler):
             self._send_json({"accounts": self.store.list_public()})
             return
 
-        if method == "GET" and path == "/api/accounts/export":
-            delimiter = normalize_delimiter(query.get("delimiter", ["----"])[0])
+        if method in {"GET", "POST"} and path == "/api/accounts/export":
+            if method == "POST":
+                payload = self._read_json()
+                delimiter = normalize_delimiter(payload.get("delimiter", "----"))
+                emails = payload.get("emails")
+                if emails is not None and not isinstance(emails, list):
+                    raise ApiError(400, "emails 必须是数组")
+                if isinstance(emails, list) and not all(isinstance(item, str) for item in emails):
+                    raise ApiError(400, "emails 必须是字符串数组")
+            else:
+                delimiter = normalize_delimiter(query.get("delimiter", ["----"])[0])
+                emails = query.get("email")
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             self._send_json(
                 {
                     "filename": f"accounts_{timestamp}.txt",
-                    "text": self.store.export_text(delimiter),
+                    "text": self.store.export_text(delimiter, emails),
                 }
             )
             return

@@ -897,7 +897,16 @@ async function handleFile(file) {
 async function exportAccounts() {
   try {
     setBusy(true);
-    const payload = await api(`/api/accounts/export?delimiter=${encodeURIComponent(delimiter())}`);
+    const selectedEmails = [...state.selected].filter((email) =>
+      state.accounts.some((account) => account.email === email),
+    );
+    const payload = await api("/api/accounts/export", {
+      method: "POST",
+      body: JSON.stringify({
+        delimiter: delimiter(),
+        emails: selectedEmails.length ? selectedEmails : undefined,
+      }),
+    });
     const blob = new Blob([payload.text || ""], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -907,7 +916,7 @@ async function exportAccounts() {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    showToast("邮箱账号已导出。");
+    showToast(selectedEmails.length ? `已导出勾选的 ${selectedEmails.length} 个邮箱账号。` : "邮箱账号已导出。");
   } catch (error) {
     showToast(error.message, "error");
   } finally {
