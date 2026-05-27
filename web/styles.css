@@ -124,26 +124,6 @@ p {
   vertical-align: middle;
 }
 
-.doc-link {
-  display: inline-flex;
-  min-height: 30px;
-  align-items: center;
-  gap: 7px;
-  border: 1px solid #c7d3e7;
-  border-radius: 7px;
-  background: #ffffff;
-  color: var(--text);
-  font-weight: 700;
-  padding: 0 10px;
-  text-decoration: none;
-}
-
-.doc-link span {
-  color: #5f75a7;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-}
-
 .top-actions {
   display: flex;
   align-items: center;
@@ -161,13 +141,14 @@ p {
 }
 
 .module-tab {
-  min-height: 34px;
+  min-height: 48px;
   border: 0;
   border-radius: 0;
   background: transparent;
   color: #5f75a7;
+  font-size: 20px;
   font-weight: 800;
-  padding: 0 14px;
+  padding: 0 22px;
 }
 
 .module-tab.active {
