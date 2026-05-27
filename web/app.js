@@ -741,7 +741,16 @@ async function handleSmsFile(file) {
 async function exportSmsNumbers() {
   try {
     setBusy(true);
-    const payload = await api(`/api/sms-numbers/export?delimiter=${encodeURIComponent(smsDelimiter())}`);
+    const selectedPhones = [...state.smsSelected].filter((phone) =>
+      state.smsNumbers.some((item) => item.phone === phone),
+    );
+    const payload = await api("/api/sms-numbers/export", {
+      method: "POST",
+      body: JSON.stringify({
+        delimiter: smsDelimiter(),
+        phones: selectedPhones.length ? selectedPhones : undefined,
+      }),
+    });
     const blob = new Blob([payload.text || ""], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -751,7 +760,7 @@ async function exportSmsNumbers() {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    showToast("接码号码已导出。");
+    showToast(selectedPhones.length ? `已导出勾选的 ${selectedPhones.length} 个接码号码。` : "接码号码已导出。");
   } catch (error) {
     showToast(error.message, "error");
   } finally {

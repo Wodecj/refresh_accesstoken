@@ -611,9 +611,12 @@ class SmsNumberStore:
         numbers = sorted(data["numbers"], key=lambda item: item.get("phone", ""))
         return [self._public(item) for item in numbers]
 
-    def export_text(self, delimiter: str) -> str:
+    def export_text(self, delimiter: str, phones: list[str] | None = None) -> str:
         data = self._read()
         numbers = sorted(data["numbers"], key=lambda item: item.get("phone", ""))
+        if phones is not None:
+            selected = {self._normalize_phone(phone) for phone in phones if phone.strip()}
+            numbers = [item for item in numbers if item.get("phone") in selected]
         return "\n".join(delimiter.join([str(item.get("phone", "")), str(item.get("url", ""))]) for item in numbers)
 
     def get(self, phone: str) -> dict[str, Any]:
@@ -1212,13 +1215,23 @@ class LocalMailHandler(BaseHTTPRequestHandler):
             self._send_json({"numbers": self.server.sms_store.list_public()})  # type: ignore[attr-defined]
             return
 
-        if method == "GET" and path == "/api/sms-numbers/export":
-            delimiter = normalize_delimiter(query.get("delimiter", ["----"])[0])
+        if method in {"GET", "POST"} and path == "/api/sms-numbers/export":
+            if method == "POST":
+                payload = self._read_json()
+                delimiter = normalize_delimiter(payload.get("delimiter", "----"))
+                phones = payload.get("phones")
+                if phones is not None and not isinstance(phones, list):
+                    raise ApiError(400, "phones 必须是数组")
+                if isinstance(phones, list) and not all(isinstance(item, str) for item in phones):
+                    raise ApiError(400, "phones 必须是字符串数组")
+            else:
+                delimiter = normalize_delimiter(query.get("delimiter", ["----"])[0])
+                phones = query.get("phone")
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             self._send_json(
                 {
                     "filename": f"sms_numbers_{timestamp}.txt",
-                    "text": self.server.sms_store.export_text(delimiter),  # type: ignore[attr-defined]
+                    "text": self.server.sms_store.export_text(delimiter, phones),  # type: ignore[attr-defined]
                 }
             )
             return
