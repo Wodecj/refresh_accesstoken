@@ -1,3 +1,5 @@
+const SMS_NO_MESSAGE_TEXT = "no丨暂时没有收到消息";
+
 const state = {
   accounts: [],
   selected: new Set(),
@@ -613,7 +615,7 @@ function renderSmsNumbers() {
       const actions = document.createElement("div");
       actions.className = "row-actions sms-row-actions";
       actions.append(
-        actionButton("取码", "btn primary", () => refreshSms(item.phone, true)),
+        actionButton("取码", "btn primary", () => refreshSms(item.phone, false)),
         actionButton("记录", "btn primary", () => refreshSms(item.phone, true)),
         actionButton("删除", "btn danger", () => deleteSmsNumber(item.phone)),
       );
@@ -657,7 +659,13 @@ function renderSmsCodeCell(cell, item) {
   }
   const empty = document.createElement("span");
   empty.className = "code-empty";
-  empty.textContent = item.loading ? "取码中" : "-";
+  if (item.loading) {
+    empty.textContent = "取码中";
+  } else if (item.last_fetched_at) {
+    empty.textContent = SMS_NO_MESSAGE_TEXT;
+  } else {
+    empty.textContent = "-";
+  }
   cell.append(empty);
 }
 
