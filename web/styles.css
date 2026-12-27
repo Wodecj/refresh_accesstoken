@@ -1362,6 +1362,10 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+#vaultEditModal {
+  z-index: 30;
+}
+
 .vault-edit-panel {
   width: min(860px, calc(100vw - 32px));
   padding-bottom: 18px;

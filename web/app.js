@@ -2687,11 +2687,14 @@ els.vaultDetailEditBtn.addEventListener("click", () => {
 
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  if (!els.vaultEditModal.hidden) {
+    closeVaultEditModal();
+    return;
+  }
   if (!els.pasteModal.hidden) closePasteModal();
   if (!els.smsPasteModal.hidden) closeSmsPasteModal();
   if (!els.smsDetailModal.hidden) closeSmsDetailModal();
   if (!els.smsBindingModal.hidden) closeSmsBindingModal();
-  if (!els.vaultEditModal.hidden) closeVaultEditModal();
   if (!els.vaultDetailModal.hidden) closeVaultDetailModal();
   if (!els.messageModal.hidden) closeMessageModal();
 });

@@ -29,6 +29,14 @@ def test_all_js_dom_ids_exist_in_html() -> None:
     assert not missing, f"DOM IDs queried in web/app.js but missing in web/index.html: {missing}"
 
 
+def test_vault_edit_modal_stacks_above_detail_modal() -> None:
+    css = (ROOT / "web" / "styles.css").read_text(encoding="utf-8")
+    modal_match = re.search(r"\.modal\s*\{[^}]*z-index:\s*(\d+)", css)
+    edit_match = re.search(r"#vaultEditModal\s*\{[^}]*z-index:\s*(\d+)", css)
+    assert modal_match and edit_match
+    assert int(edit_match.group(1)) > int(modal_match.group(1))
+
+
 def test_frontend_js_syntax() -> None:
     node = shutil.which("node")
     if not node:
