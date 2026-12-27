@@ -129,12 +129,47 @@ jobs:
           (cd dist/pkg && zip -rq ../refresh_accesstoken-${TAG}.zip refresh_accesstoken-${TAG})
           (cd dist && sha256sum refresh_accesstoken-${TAG}.tar.gz refresh_accesstoken-${TAG}.zip > SHA256SUMS.txt)
 
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os, re, pathlib
+
+          version = os.environ["VERSION"]
+          tag = os.environ["TAG"]
+          repo = os.environ["REPO"]
+          repo_lower = repo.lower()
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+
+          pattern = re.compile(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(changelog)
+          section = match.group(1).strip() if match else ""
+
+          parts = []
+          if section:
+              parts.append(section)
+          parts.append(
+              f"### Docker 镜像\n\n```bash\ndocker pull ghcr.io/{repo_lower}:{version}\n"
+              f"# 或使用最新标签\ndocker pull ghcr.io/{repo_lower}:latest\n```"
+          )
+          parts.append(f"**完整变更记录**: https://github.com/{repo}/commits/{tag}")
+
+          pathlib.Path("dist").mkdir(parents=True, exist_ok=True)
+          pathlib.Path("dist/RELEASE_NOTES.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+          PY
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
           name: "Release ${{ needs.verify.outputs.tag }}"
-          generate_release_notes: true
+          body_path: dist/RELEASE_NOTES.md
           files: |
             dist/refresh_accesstoken-${{ needs.verify.outputs.tag }}.tar.gz
             dist/refresh_accesstoken-${{ needs.verify.outputs.tag }}.zip
