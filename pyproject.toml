@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "refresh-accesstoken"
+version = "0.2.0"
+description = "Local web workspace for Microsoft OAuth IMAP mailbox management, Codex SMS code retrieval, and persistent secret vault storage."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/Wodecj/refresh_accesstoken"
+Issues = "https://github.com/Wodecj/refresh_accesstoken/issues"
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=7.4",
+  "ruff>=0.6",
+]
+
+[project.scripts]
+refresh-accesstoken = "server:main"
+
+[tool.setuptools]
+py-modules = ["server"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = ["data", ".venv", "venv", ".idea"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]

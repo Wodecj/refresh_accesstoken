@@ -1,0 +1,141 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  verify:
+    name: Verify Release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dev tools
+        run: python -m pip install --upgrade pip pytest ruff
+
+      - name: Check version matches tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os, tomllib
+          with open("pyproject.toml", "rb") as f:
+              version = tomllib.load(f)["project"]["version"]
+          tag = os.environ.get("INPUT_TAG") or os.environ.get("GITHUB_REF_NAME", f"v{version}")
+          expected = f"v{version}"
+          if tag != expected:
+              raise SystemExit(f"Tag {tag!r} does not match pyproject.toml version {expected!r}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"tag={tag}\n")
+          print(f"Verified release tag {tag} == pyproject.toml {version}")
+          PY
+
+      - name: Run checks and tests
+        run: |
+          python -m py_compile server.py
+          ruff check server.py tests
+          node --check web/app.js
+          pytest -v
+
+  publish-docker:
+    name: Publish Container Image (GHCR)
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: docker_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.verify.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.verify.outputs.tag }}
+            type=raw,value=latest
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.docker_meta.outputs.tags }}
+          labels: ${{ steps.docker_meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ needs.verify.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publish-github-release:
+    name: Publish GitHub Release
+    needs: [verify, publish-docker]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Package release archives
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          mkdir -p dist/pkg/refresh_accesstoken-${TAG}
+          cp -r server.py web Dockerfile docker-compose.yml .env.example pyproject.toml README.md STARTUP.md CHANGELOG.md dist/pkg/refresh_accesstoken-${TAG}/
+          mkdir -p dist/pkg/refresh_accesstoken-${TAG}/data
+          touch dist/pkg/refresh_accesstoken-${TAG}/data/.gitkeep
+          tar -czf dist/refresh_accesstoken-${TAG}.tar.gz -C dist/pkg refresh_accesstoken-${TAG}
+          (cd dist/pkg && zip -rq ../refresh_accesstoken-${TAG}.zip refresh_accesstoken-${TAG})
+          (cd dist && sha256sum refresh_accesstoken-${TAG}.tar.gz refresh_accesstoken-${TAG}.zip > SHA256SUMS.txt)
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.verify.outputs.tag }}
+          name: "Release ${{ needs.verify.outputs.tag }}"
+          generate_release_notes: true
+          files: |
+            dist/refresh_accesstoken-${{ needs.verify.outputs.tag }}.tar.gz
+            dist/refresh_accesstoken-${{ needs.verify.outputs.tag }}.zip
+            dist/SHA256SUMS.txt

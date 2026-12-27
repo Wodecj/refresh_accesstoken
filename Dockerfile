@@ -1,12 +1,19 @@
 FROM python:3.12-slim
 
+ARG APP_VERSION=dev
+
+LABEL org.opencontainers.image.title="refresh_accesstoken" \
+      org.opencontainers.image.description="Local mailbox manager, Codex SMS viewer, and persistent secret vault" \
+      org.opencontainers.image.source="https://github.com/Wodecj/refresh_accesstoken" \
+      org.opencontainers.image.version="${APP_VERSION}"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TZ=Asia/Shanghai
 
 WORKDIR /app
 
-COPY server.py README.md ./
+COPY server.py README.md pyproject.toml ./
 COPY web ./web
 
 RUN mkdir -p /app/data

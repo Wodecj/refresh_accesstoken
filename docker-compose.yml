@@ -1,12 +1,12 @@
 # =============================================================================
-# Local Mail Manager Docker Compose
+# refresh_accesstoken Docker Compose
 # =============================================================================
 # Quick Start:
 #   1. Open Docker Desktop
-#   2. In this directory: docker compose up -d --build
-#   3. Access: http://localhost:${SERVER_PORT:-8766}
+#   2. Build & start: docker compose up -d --build
+#   3. Open:          http://localhost:${SERVER_PORT:-8766}
 #
-# Data is stored in ./data for easy backup and migration.
+# Runtime data is mounted at ./data (never committed to Git).
 # =============================================================================
 
 services:
@@ -14,7 +14,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: refresh-accesstoken:local
+      args:
+        APP_VERSION: ${APP_VERSION:-0.2.0}
+    image: ${APP_IMAGE:-refresh-accesstoken:local}
     container_name: refresh-accesstoken
     restart: unless-stopped
     ports:

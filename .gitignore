@@ -1,8 +1,31 @@
-data/accounts.json
-data/sms_numbers.json
-data/*.tmp
+# Runtime data (contains private credentials - never commit)
+data/*
+!data/.gitkeep
+
+# Local environment overrides
+.env
+.env.*
+!.env.example
+
+# Logs and temporary files
 *.log
+*.tmp
+
+# Python build & test caches
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
 .venv/
 venv/
+
+# IDE and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
