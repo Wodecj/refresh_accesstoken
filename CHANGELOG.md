@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-27
+
+### Fixed
+- 修复从「重要记录」详情/快捷复制弹窗点击「编辑」时，编辑弹窗被遮挡在详情弹窗下方的问题（提升 `#vaultEditModal` 的 `z-index` 层级）。
+- 双弹窗叠加时按 `Esc` 优先仅关闭顶层编辑弹窗，保留下方详情弹窗。
+
 ## [0.2.0] - 2026-12-27
 
 ### Added
