@@ -3,11 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>邮箱管理</title>
+    <title>重要记录</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div id="accountView" class="page-shell">
+    <div id="accountView" class="page-shell view-hidden">
       <header class="topbar">
         <div class="brand">
           <div class="brand-icon">M</div>
@@ -18,6 +18,7 @@
         </div>
         <div class="top-actions">
           <nav class="module-nav">
+            <button id="showVaultTab" class="module-tab" type="button">重要记录</button>
             <button id="showAccountTab" class="module-tab active" type="button">邮箱管理</button>
             <button id="showSmsTab" class="module-tab" type="button">Codex接码</button>
           </nav>
@@ -126,6 +127,7 @@
         </div>
         <div class="top-actions">
           <nav class="module-nav">
+            <button id="showVaultTabFromSms" class="module-tab" type="button">重要记录</button>
             <button id="showAccountTabFromSms" class="module-tab" type="button">邮箱管理</button>
             <button id="showSmsTabFromSms" class="module-tab active" type="button">Codex接码</button>
           </nav>
@@ -222,6 +224,127 @@
           <label class="jump-field">
             前往
             <input id="smsJumpPageInput" type="number" min="1" value="1" />
+            页
+          </label>
+        </footer>
+      </section>
+    </div>
+
+    <div id="vaultView" class="page-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-icon">V</div>
+          <div>
+            <h1>重要记录</h1>
+            <p>长期保存面板凭据、API Key、卡密等仅展示一次的重要信息</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <nav class="module-nav">
+            <button id="showVaultTabFromVault" class="module-tab active" type="button">重要记录</button>
+            <button id="showAccountTabFromVault" class="module-tab" type="button">邮箱管理</button>
+            <button id="showSmsTabFromVault" class="module-tab" type="button">Codex接码</button>
+          </nav>
+        </div>
+      </header>
+
+      <section class="card import-card">
+        <div class="section-title">
+          <span class="title-icon">▤</span>
+          <h2>重要记录管理</h2>
+        </div>
+
+        <div class="sms-note vault-note">
+          本地持久化存储在 data/vault_items.json（每次修改自动保留修改前备份），适合保存 API Key、面板安装信息、卡密与恢复码；支持一键备份导出与逐项复制。
+        </div>
+
+        <div class="vault-controls">
+          <label class="field">
+            <span>分类筛选</span>
+            <select id="vaultCategoryFilter">
+              <option value="">全部分类</option>
+              <option value="API Key">API Key</option>
+              <option value="面板/服务器">面板/服务器</option>
+              <option value="卡密/账号">卡密/账号</option>
+              <option value="恢复码/密钥">恢复码/密钥</option>
+              <option value="其他">其他</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>搜索记录</span>
+            <input id="vaultSearch" type="search" placeholder="搜索标题、内容、标签或备注" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>排序方式</span>
+            <select id="vaultSortSelect">
+              <option value="custom" selected>手动拖动排序</option>
+              <option value="pinned_updated">置顶优先 / 最近更新</option>
+              <option value="created_desc">添加时间倒序</option>
+              <option value="created_asc">添加时间正序</option>
+              <option value="title">标题排序</option>
+            </select>
+          </label>
+          <div class="action-bar">
+            <button id="vaultNewBtn" class="btn primary" type="button"><span>+</span>新建记录</button>
+            <button id="vaultImportFileBtn" class="btn violet" type="button"><span>↑</span>导入备份/文本</button>
+            <button id="vaultExportTxtBtn" class="btn success" type="button"><span>↓</span>导出 TXT</button>
+            <button id="vaultExportJsonBtn" class="btn" type="button"><span>↓</span>备份 JSON</button>
+            <button id="vaultBulkDeleteBtn" class="btn warning" type="button"><span>▥</span>批量删除</button>
+          </div>
+        </div>
+
+        <input id="vaultFileInput" type="file" accept=".json,.txt,.md,.env,.log,text/plain,application/json" hidden />
+        <div id="vaultDropZone" class="drop-zone">
+          <span>↑</span>
+          或者将 JSON 备份 / TXT / ENV 文本拖拽到此处快速保存为重要记录
+        </div>
+      </section>
+
+      <section class="card table-card">
+        <div class="section-title table-title">
+          <span class="title-icon">◇</span>
+          <h2>重要记录列表</h2>
+          <button id="reloadVaultBtn" class="icon-button" type="button" title="刷新列表">↻</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="vault-table">
+            <thead>
+              <tr>
+                <th class="drag-col" title="拖动排序"></th>
+                <th class="check-col"><input id="vaultSelectAll" type="checkbox" /></th>
+                <th class="num-col">#</th>
+                <th>标题 / 备注</th>
+                <th>分类</th>
+                <th>内容预览</th>
+                <th>更新时间</th>
+                <th class="actions-col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="vaultRows"></tbody>
+          </table>
+        </div>
+
+        <footer class="pager">
+          <span id="vaultTotalInfo">共 0 条</span>
+          <span class="divider"></span>
+          <span id="vaultPageInfo">1/1 页</span>
+          <select id="vaultPageSizeSelect">
+            <option value="10" selected>10 条/页</option>
+            <option value="20">20 条/页</option>
+            <option value="50">50 条/页</option>
+            <option value="100">100 条/页</option>
+          </select>
+          <div class="pager-buttons">
+            <button id="vaultFirstPageBtn" class="icon-button" type="button">≪</button>
+            <button id="vaultPrevPageBtn" class="icon-button" type="button">‹</button>
+            <button id="vaultCurrentPageBtn" class="page-current" type="button">1</button>
+            <button id="vaultNextPageBtn" class="icon-button" type="button">›</button>
+            <button id="vaultLastPageBtn" class="icon-button" type="button">≫</button>
+          </div>
+          <label class="jump-field">
+            前往
+            <input id="vaultJumpPageInput" type="number" min="1" value="1" />
             页
           </label>
         </footer>
@@ -387,6 +510,107 @@
 
         <h3 class="content-label">内容:</h3>
         <div id="messageBodyContainer" class="message-body-container"></div>
+      </div>
+    </div>
+
+    <div id="vaultEditModal" class="modal" hidden>
+      <div class="modal-panel vault-edit-panel">
+        <div class="modal-head">
+          <div>
+            <h2 id="vaultEditModalTitle">新建重要记录</h2>
+            <p>原样保存多行文本、面板安装结果、API Key、卡密或恢复码</p>
+          </div>
+          <button id="closeVaultEditBtn" class="icon-button" type="button">×</button>
+        </div>
+        <div class="vault-form">
+          <div class="vault-form-grid">
+            <label class="field">
+              <span>标题 *</span>
+              <input id="vaultTitleInput" type="text" placeholder="例如：OpenAI API Key / HKBGP x-ui 面板 / iCloud 卡密" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>分类</span>
+              <select id="vaultCategorySelect">
+                <option value="API Key">API Key</option>
+                <option value="面板/服务器">面板/服务器</option>
+                <option value="卡密/账号">卡密/账号</option>
+                <option value="恢复码/密钥">恢复码/密钥</option>
+                <option value="其他" selected>其他</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>标签（逗号分隔，可选）</span>
+              <input id="vaultTagsInput" type="text" placeholder="例如：x-ui, hkbgp, 仅显示一次" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>备注（可选）</span>
+              <input id="vaultNoteInput" type="text" placeholder="例如：用途、来源或到期提醒" autocomplete="off" />
+            </label>
+          </div>
+          <div class="vault-checkbox-row">
+            <label class="vault-check-label">
+              <input id="vaultPinnedInput" type="checkbox" />
+              <span>置顶显示</span>
+            </label>
+            <label class="vault-check-label">
+              <input id="vaultMaskedInput" type="checkbox" />
+              <span>列表隐藏明文（适合 API Key / 私钥）</span>
+            </label>
+          </div>
+          <label class="field">
+            <span>内容 *</span>
+            <textarea
+              id="vaultContentInput"
+              class="vault-content-textarea"
+              spellcheck="false"
+              placeholder="直接粘贴完整内容，例如 API Key、面板安装回显、卡密内容等，系统会原样保存换行和字符"
+            ></textarea>
+          </label>
+        </div>
+        <div class="modal-actions vault-modal-actions">
+          <button id="saveVaultBtn" class="btn primary" type="button">保存记录</button>
+          <button id="cancelVaultEditBtn" class="btn" type="button">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="vaultDetailModal" class="modal" hidden>
+      <div class="modal-panel vault-detail-panel">
+        <div class="modal-head">
+          <div>
+            <h2 id="vaultDetailTitle">记录详情</h2>
+            <p id="vaultDetailMeta">-</p>
+          </div>
+          <button id="closeVaultDetailBtn" class="icon-button" type="button">×</button>
+        </div>
+        <div class="vault-detail-body">
+          <div class="vault-detail-toolbar">
+            <div id="vaultDetailBadges" class="vault-detail-badges"></div>
+            <div class="vault-detail-actions">
+              <button id="vaultDetailCopyAllBtn" class="btn primary" type="button"><span>⧉</span>复制全部</button>
+              <button id="vaultDetailToggleMaskBtn" class="btn" type="button" hidden>显示明文</button>
+              <button id="vaultDetailPinBtn" class="btn" type="button">置顶</button>
+              <button id="vaultDetailEditBtn" class="btn violet" type="button">编辑</button>
+            </div>
+          </div>
+          <div id="vaultDetailNote" class="vault-detail-note" hidden></div>
+
+          <div id="vaultQuickCopySection" class="vault-quick-section" hidden>
+            <div class="vault-subhead">
+              <h3>快捷逐项复制</h3>
+              <span>自动识别字段 / 链接 / 卡密分段，点击即复制</span>
+            </div>
+            <div id="vaultQuickCopyList" class="vault-quick-list"></div>
+          </div>
+
+          <div class="vault-raw-section">
+            <div class="vault-subhead">
+              <h3>完整原始内容</h3>
+              <span id="vaultDetailLineCount">0 行</span>
+            </div>
+            <pre id="vaultDetailContent" class="body-box vault-raw-box"></pre>
+          </div>
+        </div>
       </div>
     </div>
 

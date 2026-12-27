@@ -5,12 +5,19 @@ const state = {
   selected: new Set(),
   smsNumbers: [],
   smsSelected: new Set(),
+  vaultItems: [],
+  vaultSelected: new Set(),
   page: 1,
   pageSize: 10,
   smsPage: 1,
   smsPageSize: 10,
+  vaultPage: 1,
+  vaultPageSize: 10,
   accountSort: "created_desc",
   smsSort: "created_desc",
+  vaultCategory: "",
+  vaultSort: "custom",
+  vaultDragId: null,
   fileText: "",
   fileName: "",
   smsFileText: "",
@@ -25,16 +32,25 @@ const state = {
   codeGeneration: 0,
   activeCode: "",
   activeSmsBindingPhone: "",
+  vaultEditingId: null,
+  vaultDetailId: null,
+  vaultDetailRevealed: false,
 };
 
 const els = {
   accountView: document.querySelector("#accountView"),
   smsView: document.querySelector("#smsView"),
+  vaultView: document.querySelector("#vaultView"),
   mailView: document.querySelector("#mailView"),
   showAccountTab: document.querySelector("#showAccountTab"),
   showSmsTab: document.querySelector("#showSmsTab"),
+  showVaultTab: document.querySelector("#showVaultTab"),
   showAccountTabFromSms: document.querySelector("#showAccountTabFromSms"),
   showSmsTabFromSms: document.querySelector("#showSmsTabFromSms"),
+  showVaultTabFromSms: document.querySelector("#showVaultTabFromSms"),
+  showAccountTabFromVault: document.querySelector("#showAccountTabFromVault"),
+  showSmsTabFromVault: document.querySelector("#showSmsTabFromVault"),
+  showVaultTabFromVault: document.querySelector("#showVaultTabFromVault"),
   delimiterInput: document.querySelector("#delimiterInput"),
   accountSearch: document.querySelector("#accountSearch"),
   accountSortSelect: document.querySelector("#accountSortSelect"),
@@ -130,6 +146,54 @@ const els = {
   verificationCode: document.querySelector("#verificationCode"),
   copyVerificationBtn: document.querySelector("#copyVerificationBtn"),
   messageBodyContainer: document.querySelector("#messageBodyContainer"),
+  vaultCategoryFilter: document.querySelector("#vaultCategoryFilter"),
+  vaultSearch: document.querySelector("#vaultSearch"),
+  vaultSortSelect: document.querySelector("#vaultSortSelect"),
+  vaultNewBtn: document.querySelector("#vaultNewBtn"),
+  vaultImportFileBtn: document.querySelector("#vaultImportFileBtn"),
+  vaultExportTxtBtn: document.querySelector("#vaultExportTxtBtn"),
+  vaultExportJsonBtn: document.querySelector("#vaultExportJsonBtn"),
+  vaultBulkDeleteBtn: document.querySelector("#vaultBulkDeleteBtn"),
+  vaultFileInput: document.querySelector("#vaultFileInput"),
+  vaultDropZone: document.querySelector("#vaultDropZone"),
+  reloadVaultBtn: document.querySelector("#reloadVaultBtn"),
+  vaultRows: document.querySelector("#vaultRows"),
+  vaultSelectAll: document.querySelector("#vaultSelectAll"),
+  vaultTotalInfo: document.querySelector("#vaultTotalInfo"),
+  vaultPageInfo: document.querySelector("#vaultPageInfo"),
+  vaultPageSizeSelect: document.querySelector("#vaultPageSizeSelect"),
+  vaultFirstPageBtn: document.querySelector("#vaultFirstPageBtn"),
+  vaultPrevPageBtn: document.querySelector("#vaultPrevPageBtn"),
+  vaultCurrentPageBtn: document.querySelector("#vaultCurrentPageBtn"),
+  vaultNextPageBtn: document.querySelector("#vaultNextPageBtn"),
+  vaultLastPageBtn: document.querySelector("#vaultLastPageBtn"),
+  vaultJumpPageInput: document.querySelector("#vaultJumpPageInput"),
+  vaultEditModal: document.querySelector("#vaultEditModal"),
+  vaultEditModalTitle: document.querySelector("#vaultEditModalTitle"),
+  closeVaultEditBtn: document.querySelector("#closeVaultEditBtn"),
+  vaultTitleInput: document.querySelector("#vaultTitleInput"),
+  vaultCategorySelect: document.querySelector("#vaultCategorySelect"),
+  vaultTagsInput: document.querySelector("#vaultTagsInput"),
+  vaultNoteInput: document.querySelector("#vaultNoteInput"),
+  vaultPinnedInput: document.querySelector("#vaultPinnedInput"),
+  vaultMaskedInput: document.querySelector("#vaultMaskedInput"),
+  vaultContentInput: document.querySelector("#vaultContentInput"),
+  saveVaultBtn: document.querySelector("#saveVaultBtn"),
+  cancelVaultEditBtn: document.querySelector("#cancelVaultEditBtn"),
+  vaultDetailModal: document.querySelector("#vaultDetailModal"),
+  vaultDetailTitle: document.querySelector("#vaultDetailTitle"),
+  vaultDetailMeta: document.querySelector("#vaultDetailMeta"),
+  closeVaultDetailBtn: document.querySelector("#closeVaultDetailBtn"),
+  vaultDetailBadges: document.querySelector("#vaultDetailBadges"),
+  vaultDetailCopyAllBtn: document.querySelector("#vaultDetailCopyAllBtn"),
+  vaultDetailToggleMaskBtn: document.querySelector("#vaultDetailToggleMaskBtn"),
+  vaultDetailPinBtn: document.querySelector("#vaultDetailPinBtn"),
+  vaultDetailEditBtn: document.querySelector("#vaultDetailEditBtn"),
+  vaultDetailNote: document.querySelector("#vaultDetailNote"),
+  vaultQuickCopySection: document.querySelector("#vaultQuickCopySection"),
+  vaultQuickCopyList: document.querySelector("#vaultQuickCopyList"),
+  vaultDetailLineCount: document.querySelector("#vaultDetailLineCount"),
+  vaultDetailContent: document.querySelector("#vaultDetailContent"),
   toast: document.querySelector("#toast"),
 };
 
@@ -186,6 +250,13 @@ function setBusy(value) {
     els.confirmSmsPasteBtn,
     els.confirmPasteBtn,
     els.refreshMailBtn,
+    els.vaultNewBtn,
+    els.vaultImportFileBtn,
+    els.vaultExportTxtBtn,
+    els.vaultExportJsonBtn,
+    els.vaultBulkDeleteBtn,
+    els.reloadVaultBtn,
+    els.saveVaultBtn,
   ]) {
     if (el) el.disabled = value;
   }
@@ -195,12 +266,16 @@ function setBusy(value) {
 function syncActionState() {
   const hasAccounts = state.accounts.length > 0;
   const hasSmsNumbers = state.smsNumbers.length > 0;
+  const hasVaultItems = state.vaultItems.length > 0;
   els.exportBtn.disabled = state.busy || !hasAccounts;
   els.deleteAllBtn.disabled = state.busy || !hasAccounts;
   els.bulkDeleteBtn.disabled = state.busy || state.selected.size === 0;
   els.smsExportBtn.disabled = state.busy || !hasSmsNumbers;
   els.smsDeleteAllBtn.disabled = state.busy || !hasSmsNumbers;
   els.smsBulkDeleteBtn.disabled = state.busy || state.smsSelected.size === 0;
+  els.vaultExportTxtBtn.disabled = state.busy || !hasVaultItems;
+  els.vaultExportJsonBtn.disabled = state.busy || !hasVaultItems;
+  els.vaultBulkDeleteBtn.disabled = state.busy || state.vaultSelected.size === 0;
   els.refreshMailBtn.disabled = state.busy || !state.selectedEmail;
 }
 
@@ -1067,32 +1142,57 @@ async function deleteSmsBoundAccount(account) {
 
 function showSmsView() {
   els.accountView.classList.add("view-hidden");
+  els.vaultView.classList.add("view-hidden");
   els.mailView.classList.add("view-hidden");
   els.smsView.classList.remove("view-hidden");
   closeMessageModal();
+  closeVaultEditModal();
+  closeVaultDetailModal();
   setActiveModule("sms");
   if (!state.smsNumbers.length) loadSmsNumbers();
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
+function showVaultView() {
+  els.accountView.classList.add("view-hidden");
+  els.smsView.classList.add("view-hidden");
+  els.mailView.classList.add("view-hidden");
+  els.vaultView.classList.remove("view-hidden");
+  closeMessageModal();
+  closeSmsDetailModal();
+  closeSmsBindingModal();
+  setActiveModule("vault");
+  if (!state.vaultItems.length) loadVaultItems();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
 function showAccountModule() {
   els.smsView.classList.add("view-hidden");
+  els.vaultView.classList.add("view-hidden");
   els.mailView.classList.add("view-hidden");
   els.accountView.classList.remove("view-hidden");
   closeSmsDetailModal();
   closeSmsBindingModal();
+  closeVaultEditModal();
+  closeVaultDetailModal();
   setActiveModule("account");
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 function setActiveModule(moduleName) {
   const accountActive = moduleName === "account";
-  for (const button of [els.showAccountTab, els.showAccountTabFromSms]) {
+  const smsActive = moduleName === "sms";
+  const vaultActive = moduleName === "vault";
+  for (const button of [els.showAccountTab, els.showAccountTabFromSms, els.showAccountTabFromVault]) {
     button.classList.toggle("active", accountActive);
   }
-  for (const button of [els.showSmsTab, els.showSmsTabFromSms]) {
-    button.classList.toggle("active", !accountActive);
+  for (const button of [els.showSmsTab, els.showSmsTabFromSms, els.showSmsTabFromVault]) {
+    button.classList.toggle("active", smsActive);
   }
+  for (const button of [els.showVaultTab, els.showVaultTabFromSms, els.showVaultTabFromVault]) {
+    button.classList.toggle("active", vaultActive);
+  }
+  document.title = vaultActive ? "重要记录" : smsActive ? "Codex接码" : "邮箱管理";
 }
 
 async function importText(text, sourceLabel = "文本") {
@@ -1228,6 +1328,7 @@ function closePasteModal() {
 
 function showAccountView() {
   els.smsView.classList.add("view-hidden");
+  els.vaultView.classList.add("view-hidden");
   els.mailView.classList.add("view-hidden");
   els.accountView.classList.remove("view-hidden");
   state.codeGeneration += 1;
@@ -1237,6 +1338,8 @@ function showAccountView() {
   closeMessageModal();
   closeSmsDetailModal();
   closeSmsBindingModal();
+  closeVaultEditModal();
+  closeVaultDetailModal();
   setActiveModule("account");
   window.scrollTo({ top: 0, behavior: "instant" });
   syncActionState();
@@ -1250,9 +1353,12 @@ function openMailbox(email, mailbox, label) {
   state.mailPage = 1;
   els.accountView.classList.add("view-hidden");
   els.smsView.classList.add("view-hidden");
+  els.vaultView.classList.add("view-hidden");
   els.mailView.classList.remove("view-hidden");
   closeSmsDetailModal();
   closeSmsBindingModal();
+  closeVaultEditModal();
+  closeVaultDetailModal();
   renderMailRows();
   syncMailboxHeader();
   window.scrollTo({ top: 0, behavior: "instant" });
@@ -1563,12 +1669,763 @@ function closeMessageModal() {
   state.activeCode = "";
 }
 
+function vaultTimestamp(item, field) {
+  const time = Date.parse(item?.[field] || item?.created_at || "");
+  return Number.isNaN(time) ? null : time;
+}
+
+function compareVaultTime(a, b, field, direction) {
+  const timeA = vaultTimestamp(a, field);
+  const timeB = vaultTimestamp(b, field);
+  if (timeA === null && timeB === null) return String(a.title || "").localeCompare(String(b.title || ""), "zh-CN");
+  if (timeA === null) return 1;
+  if (timeB === null) return -1;
+  if (timeA !== timeB) return direction === "asc" ? timeA - timeB : timeB - timeA;
+  return String(a.title || "").localeCompare(String(b.title || ""), "zh-CN");
+}
+
+function sortVaultItems(items) {
+  const sorted = [...items];
+  if (state.vaultSort === "custom") {
+    return sorted.sort((a, b) => {
+      const orderA = Number.isInteger(a.sort_order) ? a.sort_order : Number.MAX_SAFE_INTEGER;
+      const orderB = Number.isInteger(b.sort_order) ? b.sort_order : Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+      return compareVaultTime(a, b, "updated_at", "desc");
+    });
+  }
+  if (state.vaultSort === "title") {
+    return sorted.sort((a, b) => String(a.title || "").localeCompare(String(b.title || ""), "zh-CN"));
+  }
+  if (state.vaultSort === "created_asc") {
+    return sorted.sort((a, b) => compareVaultTime(a, b, "created_at", "asc"));
+  }
+  if (state.vaultSort === "created_desc") {
+    return sorted.sort((a, b) => compareVaultTime(a, b, "created_at", "desc"));
+  }
+  return sorted.sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return compareVaultTime(a, b, "updated_at", "desc");
+  });
+}
+
+function filteredVaultItems() {
+  const keyword = els.vaultSearch.value.trim().toLowerCase();
+  const category = state.vaultCategory;
+  const rows = state.vaultItems.filter((item) => {
+    if (category && item.category !== category) return false;
+    if (!keyword) return true;
+    const haystack = [
+      item.title,
+      item.category,
+      item.note,
+      ...(Array.isArray(item.tags) ? item.tags : []),
+      item.content,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(keyword);
+  });
+  return sortVaultItems(rows);
+}
+
+function currentVaultPageData() {
+  const rows = filteredVaultItems();
+  const totalPages = Math.max(1, Math.ceil(rows.length / state.vaultPageSize));
+  state.vaultPage = Math.min(Math.max(1, state.vaultPage), totalPages);
+  const start = (state.vaultPage - 1) * state.vaultPageSize;
+  return {
+    rows,
+    totalPages,
+    start,
+    visible: rows.slice(start, start + state.vaultPageSize),
+  };
+}
+
+function vaultCategoryClass(category) {
+  if (category === "API Key") return "cat-api";
+  if (category === "面板/服务器") return "cat-panel";
+  if (category === "卡密/账号") return "cat-card";
+  if (category === "恢复码/密钥") return "cat-recovery";
+  return "cat-other";
+}
+
+function formatLocalDateTime(value) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function vaultPreviewText(item) {
+  if (item.masked) {
+    return "••••••••••••（已隐藏明文）";
+  }
+  const lines = String(item.content || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !/^[═=\-_*~─━]{4,}$/.test(line));
+  const summary = lines.slice(0, 2).join("  |  ") || String(item.content || "").trim();
+  return summary.length > 76 ? `${summary.slice(0, 76)}…` : summary;
+}
+
+function renderVaultItems() {
+  const { rows, visible, totalPages, start } = currentVaultPageData();
+  els.vaultRows.replaceChildren();
+
+  if (!visible.length) {
+    const tr = document.createElement("tr");
+    tr.className = "empty-row";
+    const td = document.createElement("td");
+    td.colSpan = tableColumnCount(els.vaultRows, 8);
+    td.textContent = state.vaultItems.length
+      ? "没有匹配的重要记录。"
+      : "暂无重要记录，点击「新建记录」或拖拽文本/JSON备份文件即可长期保存。";
+    tr.append(td);
+    els.vaultRows.append(tr);
+  }
+
+  for (const [index, item] of visible.entries()) {
+    const tr = document.createElement("tr");
+    tr.className = "vault-row-draggable";
+    tr.dataset.vaultId = item.id;
+    tr.draggable = true;
+
+    tr.addEventListener("dragstart", (event) => {
+      if (event.target.closest("button, input, a")) {
+        event.preventDefault();
+        return;
+      }
+      state.vaultDragId = item.id;
+      tr.classList.add("vault-dragging");
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", item.id);
+      }
+    });
+
+    tr.addEventListener("dragover", (event) => {
+      if (!state.vaultDragId || state.vaultDragId === item.id) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      const rect = tr.getBoundingClientRect();
+      const placeAfter = event.clientY >= rect.top + rect.height / 2;
+      tr.classList.toggle("vault-drag-over-top", !placeAfter);
+      tr.classList.toggle("vault-drag-over-bottom", placeAfter);
+    });
+
+    tr.addEventListener("dragleave", () => {
+      tr.classList.remove("vault-drag-over-top", "vault-drag-over-bottom");
+    });
+
+    tr.addEventListener("drop", async (event) => {
+      if (!state.vaultDragId || state.vaultDragId === item.id) return;
+      event.preventDefault();
+      const draggedId = state.vaultDragId;
+      const placeAfter = tr.classList.contains("vault-drag-over-bottom");
+      clearVaultDragClasses();
+      await reorderVaultItem(draggedId, item.id, placeAfter);
+    });
+
+    tr.addEventListener("dragend", () => {
+      state.vaultDragId = null;
+      clearVaultDragClasses();
+    });
+
+    const dragTd = document.createElement("td");
+    dragTd.className = "drag-col";
+    const handle = document.createElement("span");
+    handle.className = "drag-handle";
+    handle.title = "按住拖动调整顺序";
+    handle.textContent = "⋮⋮";
+    dragTd.append(handle);
+
+    const checkTd = document.createElement("td");
+    checkTd.className = "check-col";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = state.vaultSelected.has(item.id);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) state.vaultSelected.add(item.id);
+      else state.vaultSelected.delete(item.id);
+      syncVaultSelectAll(visible);
+      syncActionState();
+    });
+    checkTd.append(checkbox);
+
+    const numTd = document.createElement("td");
+    numTd.className = "num-col";
+    numTd.textContent = String(start + index + 1);
+
+    const titleTd = document.createElement("td");
+    const titleCell = document.createElement("div");
+    titleCell.className = "vault-title-cell";
+    const titleLine = document.createElement("div");
+    titleLine.className = "vault-title-line";
+    if (item.pinned) {
+      const pinBadge = document.createElement("span");
+      pinBadge.className = "vault-pin-badge";
+      pinBadge.textContent = "置顶";
+      titleLine.append(pinBadge);
+    }
+    const titleBtn = document.createElement("button");
+    titleBtn.type = "button";
+    titleBtn.className = "vault-title-btn";
+    titleBtn.textContent = item.title;
+    titleBtn.title = item.title;
+    titleBtn.addEventListener("click", () => openVaultDetailModal(item.id));
+    titleLine.append(titleBtn);
+    titleCell.append(titleLine);
+
+    if (item.note) {
+      const noteEl = document.createElement("div");
+      noteEl.className = "vault-note-preview";
+      noteEl.textContent = item.note;
+      noteEl.title = item.note;
+      titleCell.append(noteEl);
+    }
+    if (Array.isArray(item.tags) && item.tags.length) {
+      const tagsWrap = document.createElement("div");
+      tagsWrap.className = "vault-tags-inline";
+      for (const tag of item.tags.slice(0, 4)) {
+        const pill = document.createElement("span");
+        pill.className = "vault-tag-pill";
+        pill.textContent = tag;
+        tagsWrap.append(pill);
+      }
+      titleCell.append(tagsWrap);
+    }
+    titleTd.append(titleCell);
+
+    const catTd = document.createElement("td");
+    const catPill = document.createElement("span");
+    catPill.className = `vault-cat-pill ${vaultCategoryClass(item.category)}`;
+    catPill.textContent = item.category || "其他";
+    catTd.append(catPill);
+
+    const previewTd = document.createElement("td");
+    const previewWrap = document.createElement("div");
+    previewWrap.className = "vault-preview-cell";
+    const previewChip = document.createElement("span");
+    previewChip.className = item.masked ? "vault-preview-chip masked" : "vault-preview-chip";
+    previewChip.textContent = vaultPreviewText(item);
+    previewChip.title = item.masked ? "已开启隐藏明文，点击查看或复制" : item.content;
+    const linesBadge = document.createElement("span");
+    linesBadge.className = "vault-lines-badge";
+    linesBadge.textContent = `${item.line_count || 1}行`;
+    previewWrap.append(previewChip, linesBadge, copyButton(item.content, item.title));
+    previewTd.append(previewWrap);
+
+    const timeTd = document.createElement("td");
+    timeTd.textContent = formatLocalDateTime(item.updated_at || item.created_at);
+
+    const actionsTd = document.createElement("td");
+    const actions = document.createElement("div");
+    actions.className = "row-actions vault-row-actions";
+    actions.append(
+      actionButton("查看", "action-link primary", () => openVaultDetailModal(item.id)),
+      actionButton("编辑", "action-link primary", () => openVaultEditModal(item)),
+      actionButton(item.pinned ? "取消置顶" : "置顶", "action-link success", () => toggleVaultPin(item.id)),
+      actionButton("删除", "action-link danger", () => deleteVaultItem(item)),
+    );
+    actionsTd.append(actions);
+
+    tr.append(dragTd, checkTd, numTd, titleTd, catTd, previewTd, timeTd, actionsTd);
+    els.vaultRows.append(tr);
+  }
+
+  els.vaultTotalInfo.textContent = `共 ${rows.length} 条`;
+  els.vaultPageInfo.textContent = `${state.vaultPage}/${totalPages} 页`;
+  els.vaultCurrentPageBtn.textContent = String(state.vaultPage);
+  els.vaultJumpPageInput.value = String(state.vaultPage);
+  els.vaultJumpPageInput.max = String(totalPages);
+  els.vaultFirstPageBtn.disabled = state.vaultPage <= 1;
+  els.vaultPrevPageBtn.disabled = state.vaultPage <= 1;
+  els.vaultNextPageBtn.disabled = state.vaultPage >= totalPages;
+  els.vaultLastPageBtn.disabled = state.vaultPage >= totalPages;
+
+  syncVaultSelectAll(visible);
+  syncActionState();
+}
+
+function syncVaultSelectAll(visible) {
+  els.vaultSelectAll.checked = visible.length > 0 && visible.every((item) => state.vaultSelected.has(item.id));
+  els.vaultSelectAll.indeterminate =
+    visible.some((item) => state.vaultSelected.has(item.id)) && !els.vaultSelectAll.checked;
+}
+
+function clearVaultDragClasses() {
+  for (const row of els.vaultRows.querySelectorAll("tr")) {
+    row.classList.remove("vault-dragging", "vault-drag-over-top", "vault-drag-over-bottom");
+  }
+}
+
+async function reorderVaultItem(draggedId, targetId, placeAfter) {
+  const ordered = sortVaultItems(state.vaultItems);
+  const fromIdx = ordered.findIndex((item) => item.id === draggedId);
+  if (fromIdx < 0) return;
+  const [moved] = ordered.splice(fromIdx, 1);
+  let targetIdx = ordered.findIndex((item) => item.id === targetId);
+  if (targetIdx < 0) return;
+  if (placeAfter) targetIdx += 1;
+  ordered.splice(targetIdx, 0, moved);
+
+  const orderedIds = ordered.map((item) => item.id);
+  state.vaultSort = "custom";
+  els.vaultSortSelect.value = "custom";
+  state.vaultItems = ordered.map((item, idx) => ({ ...item, sort_order: idx }));
+  renderVaultItems();
+
+  try {
+    const data = await api("/api/vault/reorder", {
+      method: "POST",
+      body: JSON.stringify({ ids: orderedIds }),
+    });
+    if (Array.isArray(data.items)) {
+      state.vaultItems = data.items;
+      renderVaultItems();
+    }
+    showToast("顺序已保存。");
+  } catch (error) {
+    showToast(`保存排序失败：${error.message}`, "error");
+    await loadVaultItems();
+  }
+}
+
+function goToVaultPage(page) {
+  const { totalPages } = currentVaultPageData();
+  state.vaultPage = Math.min(Math.max(1, page), totalPages);
+  renderVaultItems();
+}
+
+async function loadVaultItems() {
+  try {
+    const data = await api("/api/vault");
+    state.vaultItems = data.items || [];
+    const existing = new Set(state.vaultItems.map((item) => item.id));
+    state.vaultSelected = new Set([...state.vaultSelected].filter((id) => existing.has(id)));
+    renderVaultItems();
+    if (!els.vaultDetailModal.hidden && state.vaultDetailId) {
+      renderVaultDetailModal();
+    }
+  } catch (error) {
+    showToast(`加载重要记录失败：${error.message}`, "error");
+  }
+}
+
+function openVaultEditModal(item = null, preset = null) {
+  state.vaultEditingId = item ? item.id : null;
+  els.vaultEditModalTitle.textContent = item ? "编辑重要记录" : "新建重要记录";
+  const source = item || preset || {};
+  els.vaultTitleInput.value = source.title || "";
+  els.vaultCategorySelect.value = source.category || "其他";
+  els.vaultTagsInput.value = Array.isArray(source.tags) ? source.tags.join(", ") : source.tags || "";
+  els.vaultNoteInput.value = source.note || "";
+  els.vaultPinnedInput.checked = Boolean(source.pinned);
+  els.vaultMaskedInput.checked = Boolean(source.masked);
+  els.vaultContentInput.value = source.content || "";
+  els.vaultEditModal.hidden = false;
+  window.setTimeout(() => els.vaultTitleInput.focus(), 0);
+}
+
+function closeVaultEditModal() {
+  els.vaultEditModal.hidden = true;
+  state.vaultEditingId = null;
+}
+
+async function saveVaultItem() {
+  const payload = {
+    title: els.vaultTitleInput.value.trim(),
+    category: els.vaultCategorySelect.value || "其他",
+    tags: els.vaultTagsInput.value,
+    note: els.vaultNoteInput.value.trim(),
+    pinned: els.vaultPinnedInput.checked,
+    masked: els.vaultMaskedInput.checked,
+    content: els.vaultContentInput.value,
+  };
+  if (!payload.title) {
+    showToast("请填写标题。", "error");
+    els.vaultTitleInput.focus();
+    return;
+  }
+  if (!payload.content.trim()) {
+    showToast("请填写要保存的内容。", "error");
+    els.vaultContentInput.focus();
+    return;
+  }
+
+  try {
+    setBusy(true);
+    const editingId = state.vaultEditingId;
+    const data = editingId
+      ? await api(`/api/vault/${encodeURIComponent(editingId)}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        })
+      : await api("/api/vault", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+    const saved = data.item;
+    if (saved) {
+      const idx = state.vaultItems.findIndex((row) => row.id === saved.id);
+      if (idx >= 0) state.vaultItems[idx] = saved;
+      else state.vaultItems.unshift(saved);
+    }
+    closeVaultEditModal();
+    renderVaultItems();
+    if (!els.vaultDetailModal.hidden && saved && state.vaultDetailId === saved.id) {
+      renderVaultDetailModal();
+    }
+    showToast(editingId ? "重要记录已更新。" : "重要记录已保存。");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function toggleVaultPin(itemId) {
+  try {
+    setBusy(true);
+    const data = await api(`/api/vault/${encodeURIComponent(itemId)}/pin`, { method: "POST" });
+    if (data.item) {
+      const idx = state.vaultItems.findIndex((row) => row.id === data.item.id);
+      if (idx >= 0) state.vaultItems[idx] = data.item;
+    }
+    renderVaultItems();
+    if (!els.vaultDetailModal.hidden && state.vaultDetailId === itemId) {
+      renderVaultDetailModal();
+    }
+    showToast(data.item?.pinned ? "已置顶该记录。" : "已取消置顶。");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function deleteVaultItem(item) {
+  if (!window.confirm(`确定删除重要记录「${item.title}」吗？\n删除前服务端会自动保留一份修改前备份。`)) return;
+  try {
+    setBusy(true);
+    await api(`/api/vault/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    state.vaultSelected.delete(item.id);
+    if (state.vaultDetailId === item.id) closeVaultDetailModal();
+    await loadVaultItems();
+    showToast("记录已删除。");
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function bulkDeleteVaultItems() {
+  const ids = [...state.vaultSelected];
+  if (!ids.length) return;
+  if (!window.confirm(`确定删除勾选的 ${ids.length} 条重要记录吗？`)) return;
+  try {
+    setBusy(true);
+    const result = await api("/api/vault/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    });
+    state.vaultSelected.clear();
+    if (ids.includes(state.vaultDetailId)) closeVaultDetailModal();
+    await loadVaultItems();
+    showToast(`已删除 ${result.removed} 条重要记录。`);
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function exportVault(format) {
+  try {
+    setBusy(true);
+    const selectedIds = [...state.vaultSelected].filter((id) =>
+      state.vaultItems.some((item) => item.id === id),
+    );
+    const payload = await api("/api/vault/export", {
+      method: "POST",
+      body: JSON.stringify({
+        format,
+        ids: selectedIds.length ? selectedIds : undefined,
+      }),
+    });
+    const mime = format === "json" ? "application/json;charset=utf-8" : "text/plain;charset=utf-8";
+    const blob = new Blob([payload.text || ""], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = payload.filename || `vault_backup.${format}`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast(
+      selectedIds.length
+        ? `已导出勾选的 ${selectedIds.length} 条记录（${format.toUpperCase()}）。`
+        : `已导出全部重要记录（${format.toUpperCase()}）。`,
+    );
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function handleVaultFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const trimmed = text.trim();
+    if (!trimmed) {
+      showToast("文件内容为空。", "error");
+      return;
+    }
+    const looksLikeJson = file.name.toLowerCase().endsWith(".json") || trimmed.startsWith("{") || trimmed.startsWith("[");
+    if (looksLikeJson) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed) || (parsed && Array.isArray(parsed.items))) {
+          setBusy(true);
+          const result = await api("/api/vault/import", {
+            method: "POST",
+            body: JSON.stringify({ text: trimmed }),
+          });
+          await loadVaultItems();
+          showToast(`导入备份完成：新增 ${result.created} 条，更新 ${result.updated} 条。`);
+          return;
+        }
+      } catch {
+        // Fall through to plain-text prefill modal
+      } finally {
+        setBusy(false);
+      }
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "导入记录";
+    openVaultEditModal(null, {
+      title: baseName,
+      category: /key|token|env/i.test(file.name) ? "API Key" : "其他",
+      content: text,
+      note: `来自文件 ${file.name}`,
+    });
+  } catch (error) {
+    showToast(`读取文件失败：${error.message}`, "error");
+  } finally {
+    els.vaultFileInput.value = "";
+  }
+}
+
+function currentVaultDetailItem() {
+  return state.vaultItems.find((item) => item.id === state.vaultDetailId) || null;
+}
+
+function openVaultDetailModal(itemId) {
+  state.vaultDetailId = itemId;
+  state.vaultDetailRevealed = false;
+  renderVaultDetailModal();
+  els.vaultDetailModal.hidden = false;
+}
+
+function closeVaultDetailModal() {
+  els.vaultDetailModal.hidden = true;
+  state.vaultDetailId = null;
+  state.vaultDetailRevealed = false;
+}
+
+function extractVaultQuickItems(content) {
+  const lines = String(content || "").split("\n");
+  const kvItems = [];
+  const cardGroups = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || /^[═=\-_*~─━]{4,}$/.test(trimmed)) continue;
+
+    if (trimmed.includes("----")) {
+      const rawParts = trimmed.split("----").map((part) => part.trim()).filter(Boolean);
+      if (rawParts.length >= 2) {
+        const parts = [];
+        const baseLabels = ["账号", "密码", "密钥", "附加字段"];
+        rawParts.forEach((part, idx) => {
+          if (idx >= 2 && /\s{2,}/.test(part)) {
+            const subTokens = part.split(/\s+/).filter(Boolean);
+            subTokens.forEach((token, subIdx) => {
+              parts.push({ label: `密钥 ${subIdx + 1}`, value: token });
+            });
+          } else {
+            parts.push({ label: baseLabels[idx] || `字段 ${idx + 1}`, value: part });
+          }
+        });
+        if (i + 1 < lines.length) {
+          const nextTrimmed = lines[i + 1].trim();
+          if (
+            nextTrimmed &&
+            !nextTrimmed.includes("----") &&
+            !/[:：=]/.test(nextTrimmed) &&
+            /^[A-Za-z0-9_-]{16,80}$/.test(nextTrimmed)
+          ) {
+            parts.push({ label: "附加密钥", value: nextTrimmed });
+            i += 1;
+          }
+        }
+        cardGroups.push({ index: cardGroups.length + 1, raw: trimmed, parts });
+        continue;
+      }
+    }
+
+    const kvMatch = trimmed.match(/^([A-Za-z0-9_\u4e00-\u9fa5][A-Za-z0-9_\s./\-\u4e00-\u9fa5]{0,30}?)\s*[:：=]\s*(.+)$/);
+    if (kvMatch) {
+      const key = kvMatch[1].trim();
+      const value = kvMatch[2].trim();
+      if (key && value && !/^https?$/i.test(key)) {
+        kvItems.push({ key, value });
+      }
+    }
+  }
+
+  return { kvItems, cardGroups };
+}
+
+function maskDisplayValue(value) {
+  const text = String(value || "");
+  if (text.length <= 8) return "••••••••";
+  return `${text.slice(0, 3)}••••••${text.slice(-3)}`;
+}
+
+function renderVaultDetailModal() {
+  const item = currentVaultDetailItem();
+  if (!item) {
+    closeVaultDetailModal();
+    return;
+  }
+
+  const shouldMask = Boolean(item.masked && !state.vaultDetailRevealed);
+  els.vaultDetailTitle.textContent = item.title;
+  els.vaultDetailMeta.textContent = `创建于 ${formatLocalDateTime(item.created_at)} · 更新于 ${formatLocalDateTime(item.updated_at)}`;
+
+  els.vaultDetailBadges.replaceChildren();
+  const catPill = document.createElement("span");
+  catPill.className = `vault-cat-pill ${vaultCategoryClass(item.category)}`;
+  catPill.textContent = item.category || "其他";
+  els.vaultDetailBadges.append(catPill);
+  if (item.pinned) {
+    const pinBadge = document.createElement("span");
+    pinBadge.className = "vault-pin-badge";
+    pinBadge.textContent = "已置顶";
+    els.vaultDetailBadges.append(pinBadge);
+  }
+  for (const tag of item.tags || []) {
+    const pill = document.createElement("span");
+    pill.className = "vault-tag-pill";
+    pill.textContent = tag;
+    els.vaultDetailBadges.append(pill);
+  }
+
+  els.vaultDetailToggleMaskBtn.hidden = !item.masked;
+  els.vaultDetailToggleMaskBtn.textContent = shouldMask ? "显示明文" : "隐藏明文";
+  els.vaultDetailPinBtn.textContent = item.pinned ? "取消置顶" : "置顶";
+
+  if (item.note) {
+    els.vaultDetailNote.hidden = false;
+    els.vaultDetailNote.textContent = `备注：${item.note}`;
+  } else {
+    els.vaultDetailNote.hidden = true;
+    els.vaultDetailNote.textContent = "";
+  }
+
+  const { kvItems, cardGroups } = extractVaultQuickItems(item.content);
+  els.vaultQuickCopyList.replaceChildren();
+  if (kvItems.length || cardGroups.length) {
+    els.vaultQuickCopySection.hidden = false;
+
+    for (const entry of kvItems) {
+      const row = document.createElement("div");
+      row.className = "vault-quick-row";
+
+      const keyEl = document.createElement("span");
+      keyEl.className = "vault-quick-key";
+      keyEl.textContent = entry.key;
+      keyEl.title = entry.key;
+
+      const valEl = document.createElement("span");
+      valEl.className = "vault-quick-val";
+      valEl.textContent = shouldMask ? maskDisplayValue(entry.value) : entry.value;
+
+      const actions = document.createElement("div");
+      actions.className = "vault-quick-actions";
+      if (/^https?:\/\/\S+$/i.test(entry.value) && !shouldMask) {
+        const openLink = document.createElement("a");
+        openLink.className = "vault-quick-link";
+        openLink.href = entry.value;
+        openLink.target = "_blank";
+        openLink.rel = "noopener noreferrer";
+        openLink.textContent = "打开";
+        actions.append(openLink);
+      }
+      actions.append(copyButton(entry.value, entry.key));
+      row.append(keyEl, valEl, actions);
+      els.vaultQuickCopyList.append(row);
+    }
+
+    for (const group of cardGroups) {
+      const card = document.createElement("div");
+      card.className = "vault-quick-card-group";
+
+      const head = document.createElement("div");
+      head.className = "vault-quick-card-head";
+      const label = document.createElement("span");
+      label.textContent = `第 ${group.index} 组`;
+      head.append(label, copyButton(group.raw, `第 ${group.index} 组整行`));
+
+      const partsWrap = document.createElement("div");
+      partsWrap.className = "vault-quick-card-parts";
+      for (const part of group.parts) {
+        const chip = document.createElement("div");
+        chip.className = "vault-part-chip";
+        const partLabel = document.createElement("span");
+        partLabel.className = "vault-part-label";
+        partLabel.textContent = part.label;
+        const partText = document.createElement("span");
+        partText.className = "vault-part-text";
+        partText.textContent = shouldMask ? maskDisplayValue(part.value) : part.value;
+        chip.append(partLabel, partText, copyButton(part.value, `第 ${group.index} 组${part.label}`));
+        partsWrap.append(chip);
+      }
+
+      card.append(head, partsWrap);
+      els.vaultQuickCopyList.append(card);
+    }
+  } else {
+    els.vaultQuickCopySection.hidden = true;
+  }
+
+  els.vaultDetailLineCount.textContent = `${item.line_count || 1} 行`;
+  els.vaultDetailContent.textContent = shouldMask
+    ? String(item.content || "")
+        .split("\n")
+        .map((line) => (line.trim() ? "••••••••••••••••" : ""))
+        .join("\n")
+    : item.content;
+}
+
 els.chooseFileBtn.addEventListener("click", () => els.fileInput.click());
 els.fileInput.addEventListener("change", () => handleFile(els.fileInput.files?.[0]));
 els.showAccountTab.addEventListener("click", showAccountModule);
 els.showSmsTab.addEventListener("click", showSmsView);
+els.showVaultTab.addEventListener("click", showVaultView);
 els.showAccountTabFromSms.addEventListener("click", showAccountModule);
 els.showSmsTabFromSms.addEventListener("click", showSmsView);
+els.showVaultTabFromSms.addEventListener("click", showVaultView);
+els.showAccountTabFromVault.addEventListener("click", showAccountModule);
+els.showSmsTabFromVault.addEventListener("click", showSmsView);
+els.showVaultTabFromVault.addEventListener("click", showVaultView);
 els.importBtn.addEventListener("click", () => {
   if (state.fileText) {
     importText(state.fileText, state.fileName || "文件");
@@ -1720,6 +2577,10 @@ for (const eventName of ["dragenter", "dragover"]) {
     event.preventDefault();
     els.smsDropZone.classList.add("dragging");
   });
+  els.vaultDropZone.addEventListener(eventName, (event) => {
+    event.preventDefault();
+    els.vaultDropZone.classList.add("dragging");
+  });
 }
 for (const eventName of ["dragleave", "drop"]) {
   els.dropZone.addEventListener(eventName, (event) => {
@@ -1729,6 +2590,10 @@ for (const eventName of ["dragleave", "drop"]) {
   els.smsDropZone.addEventListener(eventName, (event) => {
     event.preventDefault();
     els.smsDropZone.classList.remove("dragging");
+  });
+  els.vaultDropZone.addEventListener(eventName, (event) => {
+    event.preventDefault();
+    els.vaultDropZone.classList.remove("dragging");
   });
 }
 els.dropZone.addEventListener("drop", (event) => {
@@ -1741,6 +2606,84 @@ els.smsDropZone.addEventListener("drop", (event) => {
   handleSmsFile(file);
 });
 els.smsDropZone.addEventListener("click", () => els.smsFileInput.click());
+els.vaultDropZone.addEventListener("drop", (event) => {
+  const file = event.dataTransfer?.files?.[0];
+  handleVaultFile(file);
+});
+els.vaultDropZone.addEventListener("click", () => els.vaultFileInput.click());
+
+els.vaultCategoryFilter.addEventListener("change", () => {
+  state.vaultCategory = els.vaultCategoryFilter.value;
+  state.vaultPage = 1;
+  renderVaultItems();
+});
+els.vaultSearch.addEventListener("input", () => {
+  state.vaultPage = 1;
+  renderVaultItems();
+});
+els.vaultSortSelect.addEventListener("change", () => {
+  state.vaultSort = els.vaultSortSelect.value;
+  state.vaultPage = 1;
+  renderVaultItems();
+});
+els.vaultNewBtn.addEventListener("click", () => openVaultEditModal());
+els.vaultImportFileBtn.addEventListener("click", () => els.vaultFileInput.click());
+els.vaultFileInput.addEventListener("change", () => handleVaultFile(els.vaultFileInput.files?.[0]));
+els.vaultExportTxtBtn.addEventListener("click", () => exportVault("txt"));
+els.vaultExportJsonBtn.addEventListener("click", () => exportVault("json"));
+els.vaultBulkDeleteBtn.addEventListener("click", bulkDeleteVaultItems);
+els.reloadVaultBtn.addEventListener("click", loadVaultItems);
+els.vaultPageSizeSelect.addEventListener("change", () => {
+  state.vaultPageSize = Number(els.vaultPageSizeSelect.value);
+  state.vaultPage = 1;
+  renderVaultItems();
+});
+els.vaultSelectAll.addEventListener("change", () => {
+  const { visible } = currentVaultPageData();
+  for (const item of visible) {
+    if (els.vaultSelectAll.checked) state.vaultSelected.add(item.id);
+    else state.vaultSelected.delete(item.id);
+  }
+  renderVaultItems();
+});
+els.vaultFirstPageBtn.addEventListener("click", () => goToVaultPage(1));
+els.vaultPrevPageBtn.addEventListener("click", () => goToVaultPage(state.vaultPage - 1));
+els.vaultNextPageBtn.addEventListener("click", () => goToVaultPage(state.vaultPage + 1));
+els.vaultLastPageBtn.addEventListener("click", () => goToVaultPage(currentVaultPageData().totalPages));
+els.vaultJumpPageInput.addEventListener("change", () => goToVaultPage(Number(els.vaultJumpPageInput.value) || 1));
+
+els.vaultCategorySelect.addEventListener("change", () => {
+  if (!state.vaultEditingId && els.vaultCategorySelect.value === "API Key") {
+    els.vaultMaskedInput.checked = true;
+  }
+});
+els.closeVaultEditBtn.addEventListener("click", closeVaultEditModal);
+els.cancelVaultEditBtn.addEventListener("click", closeVaultEditModal);
+els.saveVaultBtn.addEventListener("click", saveVaultItem);
+els.vaultEditModal.addEventListener("click", (event) => {
+  if (event.target === els.vaultEditModal) closeVaultEditModal();
+});
+
+els.closeVaultDetailBtn.addEventListener("click", closeVaultDetailModal);
+els.vaultDetailModal.addEventListener("click", (event) => {
+  if (event.target === els.vaultDetailModal) closeVaultDetailModal();
+});
+els.vaultDetailCopyAllBtn.addEventListener("click", () => {
+  const item = currentVaultDetailItem();
+  if (item) copyText(item.content, item.title);
+});
+els.vaultDetailToggleMaskBtn.addEventListener("click", () => {
+  state.vaultDetailRevealed = !state.vaultDetailRevealed;
+  renderVaultDetailModal();
+});
+els.vaultDetailPinBtn.addEventListener("click", () => {
+  const item = currentVaultDetailItem();
+  if (item) toggleVaultPin(item.id);
+});
+els.vaultDetailEditBtn.addEventListener("click", () => {
+  const item = currentVaultDetailItem();
+  if (item) openVaultEditModal(item);
+});
 
 window.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
@@ -1748,8 +2691,11 @@ window.addEventListener("keydown", (event) => {
   if (!els.smsPasteModal.hidden) closeSmsPasteModal();
   if (!els.smsDetailModal.hidden) closeSmsDetailModal();
   if (!els.smsBindingModal.hidden) closeSmsBindingModal();
+  if (!els.vaultEditModal.hidden) closeVaultEditModal();
+  if (!els.vaultDetailModal.hidden) closeVaultDetailModal();
   if (!els.messageModal.hidden) closeMessageModal();
 });
 
 loadAccounts();
 loadSmsNumbers();
+loadVaultItems();

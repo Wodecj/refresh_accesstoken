@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import argparse
-import base64
-import email
 import html
 import imaplib
 import json
 import mimetypes
 import os
 import re
+import shutil
 import socket
 import ssl
 import sys
@@ -17,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.header import decode_header
@@ -31,11 +31,14 @@ from pathlib import Path
 from typing import Any
 
 
+APP_VERSION = "0.2.0"
+
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(os.environ.get("REFRESH_DATA_DIR", str(BASE_DIR / "data")))
 ACCOUNTS_FILE = DATA_DIR / "accounts.json"
 SMS_NUMBERS_FILE = DATA_DIR / "sms_numbers.json"
+VAULT_ITEMS_FILE = DATA_DIR / "vault_items.json"
 
 TOKEN_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
 IMAP_HOST = "outlook.office365.com"
@@ -85,20 +88,31 @@ class HTMLTextExtractor(HTMLParser):
         "tr",
     }
 
+    skip_tags = {"script", "style"}
+
     def __init__(self) -> None:
         super().__init__()
         self.parts: list[str] = []
+        self._skip_depth = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag.lower() in self.block_tags:
+        lower = tag.lower()
+        if lower in self.skip_tags:
+            self._skip_depth += 1
+            return
+        if lower in self.block_tags:
             self.parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
-        if tag.lower() in self.block_tags:
+        lower = tag.lower()
+        if lower in self.skip_tags:
+            self._skip_depth = max(0, self._skip_depth - 1)
+            return
+        if lower in self.block_tags:
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:
-        if data:
+        if data and self._skip_depth == 0:
             self.parts.append(data)
 
     def text(self) -> str:
@@ -1223,6 +1237,317 @@ def fetch_message_codes(account: dict[str, Any], store: AccountStore, mailbox: s
             pass
 
 
+class VaultStore:
+    default_category = "其他"
+    categories = ("API Key", "面板/服务器", "卡密/账号", "恢复码/密钥", "其他")
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.backup_path = path.with_name(f"{path.stem}.backup{path.suffix}")
+        self._lock = threading.Lock()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            self._write({"items": []})
+
+    def _read(self) -> dict[str, Any]:
+        try:
+            with self.path.open("r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except FileNotFoundError:
+            data = {"items": []}
+        except json.JSONDecodeError as exc:
+            raise ApiError(500, "重要记录数据文件不是有效 JSON", str(exc)) from exc
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ApiError(500, "重要记录数据文件结构不正确")
+        return data
+
+    def _write(self, data: dict[str, Any]) -> None:
+        if self.path.exists() and self.path.stat().st_size > 20:
+            backup_tmp = self.backup_path.with_suffix(".tmp")
+            shutil.copy2(self.path, backup_tmp)
+            os.replace(backup_tmp, self.backup_path)
+        tmp = self.path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(tmp, self.path)
+
+    def list_public(self) -> list[dict[str, Any]]:
+        with self._lock:
+            data = self._read()
+            indexed = list(enumerate(data["items"]))
+            indexed.sort(
+                key=lambda pair: (
+                    pair[1].get("sort_order")
+                    if isinstance(pair[1].get("sort_order"), int)
+                    else pair[0],
+                    pair[0],
+                )
+            )
+            return [self._public(item, idx) for idx, (_, item) in enumerate(indexed)]
+
+    def reorder(self, ordered_ids: list[str]) -> list[dict[str, Any]]:
+        seen: list[str] = []
+        seen_set: set[str] = set()
+        for raw_id in ordered_ids:
+            item_id = str(raw_id or "").strip()
+            if item_id and item_id not in seen_set:
+                seen.append(item_id)
+                seen_set.add(item_id)
+        with self._lock:
+            data = self._read()
+            by_id = {str(item.get("id")): item for item in data["items"] if item.get("id")}
+            reordered: list[dict[str, Any]] = []
+            for item_id in seen:
+                if item_id in by_id:
+                    reordered.append(by_id.pop(item_id))
+            for item in data["items"]:
+                item_id = str(item.get("id") or "")
+                if item_id in by_id:
+                    reordered.append(by_id.pop(item_id))
+            for idx, item in enumerate(reordered):
+                item["sort_order"] = idx
+            data["items"] = reordered
+            self._write(data)
+            return [self._public(item, idx) for idx, item in enumerate(reordered)]
+
+    def get(self, item_id: str) -> dict[str, Any]:
+        target_id = (item_id or "").strip()
+        with self._lock:
+            for item in self._read()["items"]:
+                if item.get("id") == target_id:
+                    return self._public(item)
+        raise ApiError(404, "记录不存在")
+
+    def create(self, payload: dict[str, Any]) -> dict[str, Any]:
+        normalized = self._normalize_item(payload)
+        stamp = now_iso()
+        item: dict[str, Any] = {
+            "id": uuid.uuid4().hex[:12],
+            **normalized,
+            "sort_order": 0,
+            "created_at": stamp,
+            "updated_at": stamp,
+        }
+        with self._lock:
+            data = self._read()
+            data["items"].insert(0, item)
+            for idx, existing in enumerate(data["items"]):
+                existing["sort_order"] = idx
+            self._write(data)
+        return self._public(item, 0)
+
+    def update(self, item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        target_id = (item_id or "").strip()
+        normalized = self._normalize_item(payload)
+        with self._lock:
+            data = self._read()
+            for item in data["items"]:
+                if item.get("id") == target_id:
+                    item.update(normalized)
+                    item["updated_at"] = now_iso()
+                    self._write(data)
+                    return self._public(item)
+        raise ApiError(404, "记录不存在")
+
+    def toggle_pin(self, item_id: str) -> dict[str, Any]:
+        target_id = (item_id or "").strip()
+        with self._lock:
+            data = self._read()
+            for item in data["items"]:
+                if item.get("id") == target_id:
+                    item["pinned"] = not bool(item.get("pinned"))
+                    item["updated_at"] = now_iso()
+                    self._write(data)
+                    return self._public(item)
+        raise ApiError(404, "记录不存在")
+
+    def delete(self, item_id: str) -> None:
+        target_id = (item_id or "").strip()
+        with self._lock:
+            data = self._read()
+            before = len(data["items"])
+            data["items"] = [item for item in data["items"] if item.get("id") != target_id]
+            if len(data["items"]) == before:
+                raise ApiError(404, "记录不存在")
+            self._write(data)
+
+    def delete_many(self, item_ids: list[str]) -> int:
+        targets = {item_id.strip() for item_id in item_ids if isinstance(item_id, str) and item_id.strip()}
+        if not targets:
+            return 0
+        with self._lock:
+            data = self._read()
+            before = len(data["items"])
+            data["items"] = [item for item in data["items"] if item.get("id") not in targets]
+            removed = before - len(data["items"])
+            if removed:
+                self._write(data)
+            return removed
+
+    def export_data(self, export_format: str = "txt", item_ids: list[str] | None = None) -> tuple[str, str]:
+        fmt = (export_format or "txt").strip().lower()
+        if fmt not in {"txt", "json"}:
+            raise ApiError(400, "导出格式仅支持 txt 或 json")
+        items = self.list_public()
+        if item_ids is not None:
+            selected = {item_id.strip() for item_id in item_ids if isinstance(item_id, str) and item_id.strip()}
+            items = [item for item in items if item.get("id") in selected]
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        if fmt == "json":
+            text = json.dumps({"exported_at": now_iso(), "items": items}, ensure_ascii=False, indent=2) + "\n"
+            return f"vault_backup_{timestamp}.json", text
+
+        blocks: list[str] = []
+        for index, item in enumerate(items, start=1):
+            header = [
+                f"==================== [{index}] {item['title']} ====================",
+                f"分类: {item['category']}",
+            ]
+            if item.get("tags"):
+                header.append(f"标签: {', '.join(item['tags'])}")
+            if item.get("note"):
+                header.append(f"备注: {item['note']}")
+            header.append(f"更新时间: {item.get('updated_at') or item.get('created_at') or ''}")
+            header.append("------------------------------------------------------------")
+            blocks.append("\n".join(header) + "\n" + item["content"])
+        return f"vault_items_{timestamp}.txt", "\n\n".join(blocks)
+
+    def import_items(self, payload: dict[str, Any]) -> dict[str, Any]:
+        raw_items: list[dict[str, Any]] | None = None
+        if isinstance(payload.get("items"), list):
+            raw_items = [row for row in payload["items"] if isinstance(row, dict)]
+        else:
+            text = str(payload.get("text", ""))
+            stripped = text.strip()
+            if not stripped:
+                raise ApiError(400, "没有可导入的数据")
+            if stripped.startswith("{") or stripped.startswith("["):
+                try:
+                    parsed = json.loads(stripped)
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+                    raw_items = [row for row in parsed["items"] if isinstance(row, dict)]
+                elif isinstance(parsed, list):
+                    raw_items = [row for row in parsed if isinstance(row, dict)]
+            if raw_items is None:
+                raw_items = [
+                    {
+                        "title": str(payload.get("title") or "导入记录").strip() or "导入记录",
+                        "category": str(payload.get("category") or self.default_category),
+                        "note": str(payload.get("note") or ""),
+                        "tags": payload.get("tags") or [],
+                        "pinned": bool(payload.get("pinned", False)),
+                        "masked": bool(payload.get("masked", False)),
+                        "content": text,
+                    }
+                ]
+
+        created = 0
+        updated = 0
+        skipped: list[dict[str, Any]] = []
+        with self._lock:
+            data = self._read()
+            by_id = {str(item.get("id")): item for item in data["items"] if item.get("id")}
+            for row in raw_items:
+                try:
+                    normalized = self._normalize_item(row)
+                except ApiError as exc:
+                    skipped.append({"title": str(row.get("title", "")), "reason": exc.message})
+                    continue
+
+                row_id = str(row.get("id") or "").strip()
+                stamp = now_iso()
+                if row_id and row_id in by_id:
+                    existing = by_id[row_id]
+                    existing.update(normalized)
+                    existing["updated_at"] = stamp
+                    updated += 1
+                else:
+                    new_id = row_id if (row_id and re.fullmatch(r"[A-Za-z0-9_-]{4,40}", row_id)) else uuid.uuid4().hex[:12]
+                    while new_id in by_id:
+                        new_id = uuid.uuid4().hex[:12]
+                    item: dict[str, Any] = {
+                        "id": new_id,
+                        **normalized,
+                        "created_at": str(row.get("created_at") or stamp),
+                        "updated_at": str(row.get("updated_at") or stamp),
+                    }
+                    data["items"].append(item)
+                    by_id[new_id] = item
+                    created += 1
+            self._write(data)
+        return {"created": created, "updated": updated, "skipped": skipped}
+
+    def _normalize_item(self, payload: dict[str, Any]) -> dict[str, Any]:
+        title = str(payload.get("title") or "").strip()
+        if not title:
+            raise ApiError(400, "标题不能为空")
+        if len(title) > 200:
+            raise ApiError(400, "标题长度不能超过 200 个字符")
+
+        raw_content = str(payload.get("content") or "").replace("\r\n", "\n").replace("\r", "\n")
+        if not raw_content.strip():
+            raise ApiError(400, "内容不能为空")
+        if len(raw_content) > 200_000:
+            raise ApiError(400, "单条记录内容过长")
+
+        category = str(payload.get("category") or self.default_category).strip() or self.default_category
+        if len(category) > 40:
+            category = category[:40]
+
+        note = str(payload.get("note") or "").strip()
+        if len(note) > 500:
+            note = note[:500]
+
+        tags_raw = payload.get("tags", [])
+        if isinstance(tags_raw, str):
+            parts = re.split(r"[,，\n]+", tags_raw)
+        elif isinstance(tags_raw, list):
+            parts = [str(item) for item in tags_raw]
+        else:
+            parts = []
+
+        tags: list[str] = []
+        for tag in parts:
+            cleaned = tag.strip()
+            if cleaned and cleaned not in tags:
+                tags.append(cleaned[:30])
+            if len(tags) >= 12:
+                break
+
+        return {
+            "title": title,
+            "category": category,
+            "content": raw_content,
+            "note": note,
+            "tags": tags,
+            "pinned": bool(payload.get("pinned", False)),
+            "masked": bool(payload.get("masked", False)),
+        }
+
+    def _public(self, item: dict[str, Any], fallback_order: int = 0) -> dict[str, Any]:
+        content = str(item.get("content") or "")
+        tags = item.get("tags") if isinstance(item.get("tags"), list) else []
+        order = item.get("sort_order") if isinstance(item.get("sort_order"), int) else fallback_order
+        return {
+            "id": str(item.get("id") or ""),
+            "title": str(item.get("title") or ""),
+            "category": str(item.get("category") or self.default_category),
+            "content": content,
+            "note": str(item.get("note") or ""),
+            "tags": [str(tag) for tag in tags if str(tag).strip()],
+            "pinned": bool(item.get("pinned", False)),
+            "masked": bool(item.get("masked", False)),
+            "sort_order": order,
+            "line_count": len(content.splitlines()) if content else 0,
+            "created_at": item.get("created_at"),
+            "updated_at": item.get("updated_at"),
+        }
+
+
 class LocalMailHandler(BaseHTTPRequestHandler):
     server_version = "LocalMailManager/1.0"
 
@@ -1238,6 +1563,9 @@ class LocalMailHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self._handle_request("POST")
+
+    def do_PUT(self) -> None:
+        self._handle_request("PUT")
 
     def do_DELETE(self) -> None:
         self._handle_request("DELETE")
@@ -1261,8 +1589,85 @@ class LocalMailHandler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
 
         if method == "GET" and path == "/api/health":
-            self._send_json({"ok": True, "time": now_iso()})
+            self._send_json({"ok": True, "version": APP_VERSION, "time": now_iso()})
             return
+
+        if method == "GET" and path == "/api/vault":
+            self._send_json({"items": self.server.vault_store.list_public()})  # type: ignore[attr-defined]
+            return
+
+        if method == "POST" and path == "/api/vault":
+            payload = self._read_json()
+            item = self.server.vault_store.create(payload)  # type: ignore[attr-defined]
+            self._send_json({"item": item}, status=201)
+            return
+
+        if method in {"GET", "POST"} and path == "/api/vault/export":
+            if method == "POST":
+                payload = self._read_json()
+                export_format = str(payload.get("format", "txt"))
+                ids = payload.get("ids")
+                if ids is not None and not isinstance(ids, list):
+                    raise ApiError(400, "ids 必须是数组")
+                if isinstance(ids, list) and not all(isinstance(item, str) for item in ids):
+                    raise ApiError(400, "ids 必须是字符串数组")
+            else:
+                export_format = query.get("format", ["txt"])[0]
+                ids = query.get("id")
+            filename, text = self.server.vault_store.export_data(export_format, ids)  # type: ignore[attr-defined]
+            self._send_json({"filename": filename, "text": text})
+            return
+
+        if method == "POST" and path == "/api/vault/import":
+            payload = self._read_json()
+            result = self.server.vault_store.import_items(payload)  # type: ignore[attr-defined]
+            self._send_json(result)
+            return
+
+        if method == "POST" and path == "/api/vault/bulk-delete":
+            payload = self._read_json()
+            ids = payload.get("ids", [])
+            if not isinstance(ids, list):
+                raise ApiError(400, "ids 必须是数组")
+            removed = self.server.vault_store.delete_many([str(item) for item in ids])  # type: ignore[attr-defined]
+            self._send_json({"removed": removed})
+            return
+
+        if method == "POST" and path == "/api/vault/reorder":
+            payload = self._read_json()
+            ids = payload.get("ids", [])
+            if not isinstance(ids, list):
+                raise ApiError(400, "ids 必须是数组")
+            items = self.server.vault_store.reorder([str(item) for item in ids])  # type: ignore[attr-defined]
+            self._send_json({"items": items})
+            return
+
+        vault_match = re.fullmatch(r"/api/vault/([^/]+)(?:/(.*))?", path)
+        if vault_match:
+            item_id = urllib.parse.unquote(vault_match.group(1))
+            action = vault_match.group(2) or ""
+
+            if method == "GET" and action == "":
+                self._send_json({"item": self.server.vault_store.get(item_id)})  # type: ignore[attr-defined]
+                return
+
+            if method in {"PUT", "POST"} and action == "":
+                payload = self._read_json()
+                item = self.server.vault_store.update(item_id, payload)  # type: ignore[attr-defined]
+                self._send_json({"item": item})
+                return
+
+            if method == "POST" and action == "pin":
+                item = self.server.vault_store.toggle_pin(item_id)  # type: ignore[attr-defined]
+                self._send_json({"item": item})
+                return
+
+            if method == "DELETE" and action == "":
+                self.server.vault_store.delete(item_id)  # type: ignore[attr-defined]
+                self._send_json({"ok": True})
+                return
+
+            raise ApiError(404, "API 不存在")
 
         if method == "GET" and path == "/api/sms-numbers":
             self._send_json({"numbers": self.server.sms_store.list_public()})  # type: ignore[attr-defined]
@@ -1514,23 +1919,35 @@ class LocalMailHandler(BaseHTTPRequestHandler):
 
 
 class LocalMailServer(ThreadingHTTPServer):
-    def __init__(self, server_address: tuple[str, int], handler_class: type[BaseHTTPRequestHandler]) -> None:
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        handler_class: type[BaseHTTPRequestHandler],
+        data_dir: Path | None = None,
+    ) -> None:
         super().__init__(server_address, handler_class)
-        self.store = AccountStore(ACCOUNTS_FILE)
-        self.sms_store = SmsNumberStore(SMS_NUMBERS_FILE)
+        resolved_dir = Path(data_dir) if data_dir is not None else DATA_DIR
+        self.data_dir = resolved_dir
+        self.store = AccountStore(resolved_dir / "accounts.json")
+        self.sms_store = SmsNumberStore(resolved_dir / "sms_numbers.json")
+        self.vault_store = VaultStore(resolved_dir / "vault_items.json")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Local email account manager and inbox viewer.")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", default=8765, type=int)
+    parser = argparse.ArgumentParser(description="Local email account manager, Codex SMS viewer, and secret vault.")
+    parser.add_argument("--host", default=os.environ.get("APP_HOST", "127.0.0.1"))
+    parser.add_argument("--port", default=int(os.environ.get("APP_PORT", "8765")), type=int)
+    parser.add_argument("--data-dir", default=os.environ.get("REFRESH_DATA_DIR", str(DATA_DIR)))
+    parser.add_argument("--version", action="version", version=f"%(prog)s {APP_VERSION}")
     args = parser.parse_args()
 
-    server = LocalMailServer((args.host, args.port), LocalMailHandler)
+    data_dir = Path(args.data_dir)
+    server = LocalMailServer((args.host, args.port), LocalMailHandler, data_dir=data_dir)
     url = f"http://{args.host}:{server.server_port}"
-    print(f"Local Mail Manager running at {url}", flush=True)
-    print(f"Account data: {ACCOUNTS_FILE}", flush=True)
-    print(f"SMS data: {SMS_NUMBERS_FILE}", flush=True)
+    print(f"Local Mail Manager v{APP_VERSION} running at {url}", flush=True)
+    print(f"Account data: {server.store.path}", flush=True)
+    print(f"SMS data: {server.sms_store.path}", flush=True)
+    print(f"Vault data: {server.vault_store.path}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
