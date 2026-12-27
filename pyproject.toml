@@ -27,6 +27,7 @@ refresh-accesstoken = "server:main"
 py-modules = ["server"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q"
 
